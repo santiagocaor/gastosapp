@@ -319,6 +319,11 @@ function accountShortName(nombre) {
   return `${m[2]} ${accountTypeFromName(nombre) === 'credito' ? 'crédito' : 'débito'}`;
 }
 
+// Clave del límite de un concepto
+function budgetKey(macro, sub, concepto) {
+  return JSON.stringify([String(macro || ''), String(sub || ''), String(concepto || '')]);
+}
+
 // Monto de un movimiento en CAD (los saldos de las cuentas van en CAD)
 function itemCAD(item) {
   if (item.moneda === 'CAD' && Number(item.montoOriginal) > 0) return Number(item.montoOriginal);
@@ -535,6 +540,9 @@ class AppState {
     if (!Array.isArray(d.transferencias)) d.transferencias = [];
     if (typeof d.cuentasPendientes !== 'number') d.cuentasPendientes = 0; // marca de la edición sin enviar (0 = nada)
     if (typeof d.registroCuenta !== 'string') d.registroCuenta = '';     // última cuenta usada al registrar
+    // Script v9: presupuesto por concepto ({ clave: límite } en presupuestoMoneda; clave = budgetKey)
+    if (!d.presupuestosConcepto || typeof d.presupuestosConcepto !== 'object') d.presupuestosConcepto = {};
+    if (typeof d.presupuestosConceptoEnHoja !== 'boolean') d.presupuestosConceptoEnHoja = false;
   }
 
   // ---------- Cuentas (v8) ----------
@@ -661,9 +669,53 @@ class AppState {
 
   // Los presupuestos se guardan en la moneda en que se editaron (presupuestoMoneda);
   // para comparar con los gastos se pasan a COP.
+  budgetToCOP(v) {
+    return this.data.presupuestoMoneda === 'CAD' ? Number(v || 0) * cadRate() : Number(v || 0);
+  }
+
+  // Límite de una macro-categoría: la suma de sus conceptos si alguno tiene límite;
+  // si no, el límite general de la macro-categoría
   budgetCOP(macro) {
-    const v = Number(this.data.presupuestos[macro] || 0);
-    return this.data.presupuestoMoneda === 'CAD' ? v * cadRate() : v;
+    const concepts = this.conceptBudgetsOf(macro);
+    if (concepts.length) return concepts.reduce((a, c) => a + this.budgetToCOP(c.limite), 0);
+    return this.budgetToCOP(this.data.presupuestos[macro]);
+  }
+
+  // [{ macro, sub, concepto, limite }] con límite > 0 (de una macro, o todos)
+  conceptBudgetsOf(macro, sub) {
+    return Object.entries(this.data.presupuestosConcepto)
+      .map(([k, limite]) => { const [m, sb, c] = JSON.parse(k); return { macro: m, sub: sb, concepto: c, limite: Number(limite) }; })
+      .filter(x => x.limite > 0 && (macro === undefined || x.macro === macro) && (sub === undefined || x.sub === sub));
+  }
+
+  conceptBudgetCOP(macro, sub, concepto) {
+    return this.budgetToCOP(this.data.presupuestosConcepto[budgetKey(macro, sub, concepto)]);
+  }
+
+  // Si se edita en otra moneda, todos los límites (generales y por concepto) pasan a ella
+  ensureBudgetCurrency(cur) {
+    if (this.data.presupuestoMoneda === cur) return;
+    const conv = v => {
+      const cop = this.budgetToCOP(v);
+      return cur === 'CAD' ? Math.round((cop / cadRate()) * 100) / 100 : Math.round(cop);
+    };
+    Object.keys(this.data.presupuestos).forEach(m => { this.data.presupuestos[m] = conv(this.data.presupuestos[m]); });
+    Object.keys(this.data.presupuestosConcepto).forEach(k => { this.data.presupuestosConcepto[k] = conv(this.data.presupuestosConcepto[k]); });
+    this.data.presupuestoMoneda = cur;
+  }
+
+  // Límite de un concepto en la moneda mostrada; null o 0 lo quita
+  setConceptBudget(macro, sub, concepto, amountDisplay) {
+    const cur = displayCurrency();
+    this.ensureBudgetCurrency(cur);
+    const k = budgetKey(macro, sub, concepto);
+    if (!amountDisplay) delete this.data.presupuestosConcepto[k];
+    else this.data.presupuestosConcepto[k] = cur === 'CAD' ? Math.round(amountDisplay * 100) / 100 : Math.round(amountDisplay);
+    this.markBudgetsDirty();
+  }
+
+  supportsConceptBudgets() {
+    return this.isFullSync() && this.data.sheetsVersion >= 9;
   }
 
   getGlobalBudget() {
@@ -675,13 +727,7 @@ class AppState {
   // los presupuestos, todos se convierten a ella para que queden fijos en esa moneda.
   setBudget(macro, amountDisplay) {
     const cur = displayCurrency();
-    if (this.data.presupuestoMoneda !== cur) {
-      Object.keys(this.data.presupuestos).forEach(m => {
-        const cop = this.budgetCOP(m);
-        this.data.presupuestos[m] = cur === 'CAD' ? Math.round(cop / cadRate()) : Math.round(cop);
-      });
-      this.data.presupuestoMoneda = cur;
-    }
+    this.ensureBudgetCurrency(cur);
     this.data.presupuestos[macro] = cur === 'CAD' ? Math.round(amountDisplay * 100) / 100 : Math.round(amountDisplay);
     this.markBudgetsDirty();
   }
@@ -804,7 +850,10 @@ class AppState {
     }
     const stamp = this.data.presupuestosPendientes;
     if (stamp) {
-      const r = await this.callSheets({ action: 'setBudgets', currency: this.data.presupuestoMoneda, budgets: { ...this.data.presupuestos } });
+      const body = { action: 'setBudgets', currency: this.data.presupuestoMoneda, budgets: { ...this.data.presupuestos } };
+      // Script v9: también los límites por concepto (un script anterior los ignora)
+      if (this.supportsConceptBudgets()) body.conceptBudgets = this.conceptBudgetsOf().map(c => ({ macro: c.macro, subcategoria: c.sub, concepto: c.concepto, limite: c.limite }));
+      const r = await this.callSheets(body);
       if (r.network) return;
       if (r.ok && this.data.presupuestosPendientes === stamp) this.data.presupuestosPendientes = 0;
       this.save();
@@ -832,20 +881,33 @@ class AppState {
     // Presupuestos: la hoja manda, salvo una edición local sin enviar
     if (!this.data.presupuestosPendientes) {
       const rows = remote.budgets.filter(b => b && b.macro);
+      const conceptRows = rows.filter(b => b.concepto);
+      const v9 = this.supportsConceptBudgets();
       if (rows.length === 0) {
         this.data.presupuestosPendientes = this.editStamp(); // hoja vacía: se suben los de la app
       } else {
         const cur = rows[0].moneda === 'COP' ? 'COP' : 'CAD';
-        const presupuestos = {};
-        rows.forEach(b => {
+        const fix = b => {
           const v = toAmount(b.limite);
           const from = b.moneda === 'COP' ? 'COP' : 'CAD';
           const conv = from === cur ? v : cur === 'CAD' ? v / cadRate() : v * cadRate();
-          presupuestos[b.macro] = cur === 'CAD' ? Math.round(conv * 100) / 100 : Math.round(conv);
-        });
+          return cur === 'CAD' ? Math.round(conv * 100) / 100 : Math.round(conv);
+        };
+        // Primera vez con la v9: si la hoja aún no tiene conceptos, se conservan y se suben los de la app
+        const keepLocalConcepts = !v9 || (!this.data.presupuestosConceptoEnHoja && conceptRows.length === 0 && this.conceptBudgetsOf().length > 0);
+        if (keepLocalConcepts && v9) this.data.presupuestosPendientes = this.editStamp();
+        if (keepLocalConcepts && this.data.presupuestoMoneda !== cur) this.ensureBudgetCurrency(cur);
+        const presupuestos = {};
+        rows.filter(b => !b.concepto).forEach(b => { presupuestos[b.macro] = fix(b); });
         this.data.presupuestos = presupuestos;
+        if (!keepLocalConcepts) {
+          const pc = {};
+          conceptRows.forEach(b => { pc[budgetKey(b.macro, b.subcategoria || '', b.concepto)] = fix(b); });
+          this.data.presupuestosConcepto = pc;
+        }
         this.data.presupuestoMoneda = cur;
       }
+      if (v9) this.data.presupuestosConceptoEnHoja = true;
     }
 
     // Cuentas (v8): la hoja manda, salvo una edición local sin enviar; si está vacía se suben las de la app
@@ -1238,9 +1300,9 @@ class AppState {
         // que los recurrentes ya registrados en otro dispositivo no se vuelvan a crear)
         let configChanged = false;
         if (this.supportsConfig() && Array.isArray(remote.budgets) && Array.isArray(remote.recurring)) {
-          const before = JSON.stringify([this.data.presupuestos, this.data.presupuestoMoneda, this.data.recurrentes, this.data.cuentas]);
+          const before = JSON.stringify([this.data.presupuestos, this.data.presupuestosConcepto, this.data.presupuestoMoneda, this.data.recurrentes, this.data.cuentas]);
           if (this.mergeConfig(remote)) await this.pushConfig();
-          configChanged = before !== JSON.stringify([this.data.presupuestos, this.data.presupuestoMoneda, this.data.recurrentes, this.data.cuentas]);
+          configChanged = before !== JSON.stringify([this.data.presupuestos, this.data.presupuestosConcepto, this.data.presupuestoMoneda, this.data.recurrentes, this.data.cuentas]);
         }
         // Recién se detectó un script v8: las transferencias guardadas solo aquí se envían ya
         if (!hadAccounts && this.supportsAccounts() && this.data.transferencias.some(t => t.synced === false)) {
@@ -1584,6 +1646,21 @@ function initActions() {
       updateRecurringAmount(recInput.dataset.recAmount, recInput.value);
       return;
     }
+    const cInput = e.target.closest('input[data-budget-concept]');
+    if (cInput) {
+      const { macro, sub, concepto } = cInput.dataset;
+      const raw = cInput.value.trim();
+      const num = Number(raw);
+      if (raw !== '' && (!Number.isFinite(num) || num < 0)) {
+        showToast('Introduce un monto válido para el presupuesto', 'error');
+        cInput.value = conceptBudgetInputValue(macro, sub, concepto);
+        return;
+      }
+      state.setConceptBudget(macro, sub, concepto, raw === '' ? 0 : num);
+      renderAll();
+      showToast(raw === '' || num === 0 ? `Límite de ${shortConcept(concepto)} quitado` : `Límite de ${shortConcept(concepto)} actualizado`);
+      return;
+    }
     const input = e.target.closest('input[data-budget]');
     if (!input) return;
     const num = Number(input.value);
@@ -1799,6 +1876,39 @@ function movementRow(m) {
   `;
 }
 
+// Fila de una transferencia entre cuentas (o un ajuste de saldo) en Movimientos
+function transferRow(t) {
+  const ajuste = t.cuentaOrigen === AJUSTE_SALDO || t.cuentaDestino === AJUSTE_SALDO;
+  const name = n => n === AJUSTE_SALDO ? AJUSTE_SALDO : accountShortName(n);
+  const owner = n => state.account(n)?.titular;
+  const side = n => `${escapeHtml(name(n))}${owner(n) ? ` · ${escapeHtml(owner(n))}` : ''}`;
+  const pending = t.synced === false && state.data.googleScriptUrl
+    ? `<span class="material-symbols-outlined text-[14px] text-outline align-middle" title="Pendiente de enviar a Google Sheets">cloud_off</span>`
+    : '';
+  return `
+    <div class="p-3 bg-surface-container-lowest rounded-xl shadow-xs flex items-center justify-between group">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-full bg-surface-container-high text-on-surface-variant flex items-center justify-center shrink-0">
+          <span class="material-symbols-outlined text-[20px]">${ajuste ? 'tune' : 'swap_horiz'}</span>
+        </div>
+        <div class="flex flex-col min-w-0">
+          <span class="text-body-md font-semibold text-on-surface truncate">${ajuste ? AJUSTE_SALDO : 'Transferencia'} ${pending}</span>
+          <span class="text-body-sm text-on-surface-variant break-words">${side(t.cuentaOrigen)} → ${side(t.cuentaDestino)}</span>
+          ${t.nota ? `<span class="text-[11px] text-outline truncate italic">${escapeHtml(t.nota)}</span>` : ''}
+        </div>
+      </div>
+      <div class="flex items-center gap-1 shrink-0 pl-2">
+        <span class="flex flex-col items-end leading-tight">
+          <span class="font-data-metric text-[15px] tracking-tight text-on-surface-variant font-semibold whitespace-nowrap">${state.formatMoney(itemCOP(t))}</span>
+          <span class="text-[11px] text-on-surface-variant whitespace-nowrap">${escapeHtml(formatDisplayDate(t.fecha))}</span>
+        </span>
+        <button aria-label="Eliminar transferencia" data-action="delete-transfer" data-id="${escapeHtml(t.id)}" class="[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-full text-on-surface-variant hover:text-error hover:bg-error-container/40 transition-opacity" type="button">
+          <span class="material-symbols-outlined text-[18px]">delete</span>
+        </button>
+      </div>
+    </div>`;
+}
+
 function renderMovementsList() {
   const container = document.getElementById('recentTransactionsList');
   if (!container) return;
@@ -1948,8 +2058,18 @@ function renderMovementsView() {
     all = all.filter(m => m.type === type && m.concepto === concepto);
   }
   if (q) {
-    all = all.filter(m => [m.concepto, shortConcept(m.concepto), m.nota, m.subcategoria, m.macroCategoria, m.tipoIngreso]
+    all = all.filter(m => [m.concepto, shortConcept(m.concepto), m.nota, m.subcategoria, m.macroCategoria, m.tipoIngreso, m.cuenta]
       .some(v => normalizeText(v).includes(q)));
+  }
+  // Transferencias entre cuentas (y ajustes de saldo): en "Todos", sin filtro de categoría o
+  // concepto, o al filtrar por una de sus cuentas. No suman en ingresos ni en gastos.
+  const catKind = f.cat === 'all' ? '' : f.cat.slice(0, 1);
+  if (f.type === 'all' && f.concept === 'all' && (catKind === '' || catKind === 'a')) {
+    const accName = catKind === 'a' ? normalizeText(f.cat.slice(2)) : '';
+    let transfers = state.data.transferencias.filter(t => inRange(t.fecha, start, end));
+    if (accName) transfers = transfers.filter(t => normalizeText(t.cuentaOrigen) === accName || normalizeText(t.cuentaDestino) === accName);
+    if (q) transfers = transfers.filter(t => ['transferencia', t.nota, t.cuentaOrigen, t.cuentaDestino, accountShortName(t.cuentaOrigen), accountShortName(t.cuentaDestino)].some(v => normalizeText(v).includes(q)));
+    all = all.concat(transfers.map(t => ({ ...t, type: 'transferencia' })));
   }
   all.sort(sortMovements);
 
@@ -1985,7 +2105,7 @@ function renderMovementsView() {
           <span class="text-label-lg font-bold text-on-surface">${escapeHtml(/^\d{4}-\d{2}$/.test(g.k) ? monthLabel(g.k, true) : 'Sin fecha')}</span>
           <span class="text-label-md font-semibold ${net < 0 ? 'text-error' : 'text-secondary'}">Neto ${net < 0 ? '' : '+'}${state.formatMoney(net, { compact: true })}</span>
         </div>
-        ${g.items.map(movementRow).join('')}
+        ${g.items.map(m => m.type === 'transferencia' ? transferRow(m) : movementRow(m)).join('')}
       </div>`;
   }).join('') + (all.length > MAX ? `<p class="text-center text-[12px] text-outline py-2">Se muestran los ${MAX} más recientes; usa los filtros para acotar.</p>` : '');
 }
@@ -2285,28 +2405,53 @@ function filteredSubcategories(macro, conf, q) {
   return subs.length ? subs : null;
 }
 
-function conceptsBlock(macro, subs) {
+function conceptsBlock(macro, subs, conceptSpent = {}) {
   const m = escapeHtml(macro);
-  return subs.map(([sub, list]) => `
-    <div class="p-2.5 bg-surface-container-lowest rounded-lg shadow-xs">
-      <div class="flex items-center justify-between">
-        <span class="text-body-md font-semibold text-on-surface">${escapeHtml(sub)}</span>
-        <span class="text-[11px] px-2 py-0.5 rounded bg-surface-container-high text-primary font-medium">${list.length} concepto${list.length === 1 ? '' : 's'}</span>
+  const cur = displayCurrency() === 'CAD' ? 'CA$' : '$';
+  return subs.map(([sub, list]) => {
+    const subLimit = state.conceptBudgetsOf(macro, sub).reduce((a, c) => a + state.budgetToCOP(c.limite), 0);
+    const subSpent = list.reduce((a, c) => a + (conceptSpent[budgetKey(macro, sub, c)] || 0), 0);
+    return `
+    <div class="p-2.5 bg-surface-container-lowest rounded-lg shadow-xs space-y-1.5">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-body-md font-semibold text-on-surface min-w-0 truncate">${escapeHtml(sub)}</span>
+        <span class="text-[11px] text-on-surface-variant shrink-0 text-right">${state.formatMoney(subSpent)}${subLimit > 0 ? ` de <b class="text-on-surface">${state.formatMoney(subLimit)}</b>` : ''}</span>
       </div>
-      <div class="flex flex-wrap gap-1.5 mt-1.5">
-        ${list.map(c => {
-          const attrs = `data-macro="${m}" data-sub="${escapeHtml(sub)}" data-concepto="${escapeHtml(c)}"`;
-          const custom = isCustomConcept(macro, sub, c);
-          return `
-            <span class="inline-flex items-center gap-0.5 text-body-sm rounded ${custom ? 'bg-secondary-container/40 text-on-secondary-container' : 'bg-surface-container text-on-surface-variant'}">
-              <button type="button" data-action="use-concept" ${attrs} class="px-2 py-0.5 text-left hover:text-primary" title="${escapeHtml(c)} · tocar para registrar">${escapeHtml(shortConcept(c))}</button>
-              ${custom ? `<button type="button" data-action="remove-concept" ${attrs} class="pr-1.5 leading-none hover:text-error" aria-label="Quitar concepto"><span class="material-symbols-outlined text-[14px] align-middle">close</span></button>` : ''}
-            </span>
-          `;
-        }).join('')}
-      </div>
-    </div>
-  `).join('');
+      ${list.map(c => {
+        const attrs = `data-macro="${m}" data-sub="${escapeHtml(sub)}" data-concepto="${escapeHtml(c)}"`;
+        const custom = isCustomConcept(macro, sub, c);
+        const k = budgetKey(macro, sub, c);
+        const limit = state.conceptBudgetCOP(macro, sub, c);
+        const spent = conceptSpent[k] || 0;
+        const pct = limit > 0 ? (spent / limit) * 100 : 0;
+        return `
+          <div class="border-t border-slate-100 pt-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="flex items-center gap-0.5 min-w-0 ${custom ? 'text-on-secondary-container' : 'text-on-surface'}">
+                <button type="button" data-action="use-concept" ${attrs} class="text-body-sm text-left truncate hover:text-primary" title="${escapeHtml(c)} · tocar para registrar">${escapeHtml(shortConcept(c))}</button>
+                ${custom ? `<button type="button" data-action="remove-concept" ${attrs} class="leading-none text-on-surface-variant hover:text-error shrink-0" aria-label="Quitar concepto"><span class="material-symbols-outlined text-[14px] align-middle">close</span></button>` : ''}
+              </span>
+              <span class="relative shrink-0">
+                <span class="absolute left-2 top-1/2 -translate-y-1/2 text-outline text-[11px]">${cur}</span>
+                <input type="number" inputmode="decimal" min="0" step="any" data-budget-concept ${attrs} value="${conceptBudgetInputValue(macro, sub, c)}" placeholder="Sin límite" class="w-28 h-8 pl-8 pr-2 rounded-lg bg-surface-container-low border border-slate-200 text-right text-body-sm text-on-surface font-semibold outline-none focus:ring-2 focus:ring-secondary placeholder:font-normal placeholder:text-outline" aria-label="Límite mensual de ${escapeHtml(c)}"/>
+              </span>
+            </div>
+            <div class="flex items-center gap-2 mt-0.5">
+              <span class="text-[11px] ${pct > 100 ? 'text-error font-semibold' : 'text-on-surface-variant'} whitespace-nowrap">Gastado ${state.formatMoney(spent)}${limit > 0 ? ` · ${Math.round(pct)}%` : ''}</span>
+              ${limit > 0 ? `<div class="flex-1 h-1.5 rounded-full bg-surface-container-high overflow-hidden"><div class="h-full rounded-full ${pct >= 85 ? 'bg-error' : 'bg-secondary'}" style="width: ${Math.min(pct, 100)}%"></div></div>` : ''}
+            </div>
+          </div>`;
+      }).join('')}
+    </div>`;
+  }).join('');
+}
+
+// Límite de un concepto en la moneda mostrada, para el campo editable ('' si no tiene)
+function conceptBudgetInputValue(macro, sub, concepto) {
+  const cop = state.conceptBudgetCOP(macro, sub, concepto);
+  if (!(cop > 0)) return '';
+  const v = toDisplay(cop);
+  return displayCurrency() === 'CAD' ? Math.round(v * 100) / 100 : Math.round(v);
 }
 
 function useConcept(macro, sub, concepto) {
@@ -2430,7 +2575,14 @@ function renderBudgetsView() {
   const heroBar = document.getElementById('budgetHeroBar');
   if (heroBar) heroBar.style.width = `${b.pct}%`;
 
-  const macroTotals = state.macroTotals(state.gastosEntre(...state.monthBounds(key)));
+  const monthGastos = state.gastosEntre(...state.monthBounds(key));
+  const macroTotals = state.macroTotals(monthGastos);
+  // Gastado del mes por concepto (clave = budgetKey)
+  const conceptSpent = {};
+  monthGastos.forEach(g => {
+    const k = budgetKey(g.macroCategoria, g.subcategoria, g.concepto);
+    conceptSpent[k] = (conceptSpent[k] || 0) + itemCOP(g);
+  });
   const categorias = getCategorias();
   const q = normalizeText(ui.categorySearch.trim());
 
@@ -2452,6 +2604,16 @@ function renderBudgetsView() {
     else { status = `Vas bien: quedan ${state.formatMoney(limit - spent)}`; statusClass = 'text-secondary'; }
 
     const m = escapeHtml(macro);
+    const byConcepts = state.conceptBudgetsOf(macro).length > 0;
+    const limitField = byConcepts
+      ? `<span class="text-body-sm text-on-surface-variant text-right">Límite <b class="text-on-surface">${state.formatMoney(limit)}</b><span class="block text-[11px]">suma de sus conceptos</span></span>`
+      : `<label class="flex items-center gap-1.5 text-body-sm text-on-surface-variant">
+            Límite
+            <span class="relative">
+              <span class="absolute left-2 top-1/2 -translate-y-1/2 text-outline text-[12px]">${displayCurrency() === 'CAD' ? 'CA$' : '$'}</span>
+              <input type="number" inputmode="decimal" min="0" step="any" data-budget="${m}" value="${budgetInputValue(macro)}" class="w-28 h-9 pl-9 pr-2 rounded-lg bg-surface-container-low border border-slate-200 text-right text-on-surface font-semibold outline-none focus:ring-2 focus:ring-secondary" aria-label="Presupuesto mensual de ${m}"/>
+            </span>
+          </label>`;
     return `
       <div class="bg-surface-container-lowest rounded-xl shadow-xs p-space-md space-y-2.5">
         <div class="flex items-center justify-between gap-2">
@@ -2471,23 +2633,17 @@ function renderBudgetsView() {
         </div>
         <div class="flex items-center justify-between gap-3">
           <span class="text-body-sm text-on-surface-variant">Gastado <b class="text-on-surface">${state.formatMoney(spent)}</b></span>
-          <label class="flex items-center gap-1.5 text-body-sm text-on-surface-variant">
-            Límite
-            <span class="relative">
-              <span class="absolute left-2 top-1/2 -translate-y-1/2 text-outline text-[12px]">${displayCurrency() === 'CAD' ? 'CA$' : '$'}</span>
-              <input type="number" inputmode="decimal" min="0" step="any" data-budget="${m}" value="${budgetInputValue(macro)}" class="w-28 h-9 pl-9 pr-2 rounded-lg bg-surface-container-low border border-slate-200 text-right text-on-surface font-semibold outline-none focus:ring-2 focus:ring-secondary" aria-label="Presupuesto mensual de ${m}"/>
-            </span>
-          </label>
+          ${limitField}
         </div>
         <button type="button" class="w-full pt-1 flex items-center justify-between text-body-sm text-secondary font-semibold" data-action="toggle-acc" data-macro="${m}" aria-expanded="${isOpen}">
           <span class="flex items-center gap-1">
             <span class="material-symbols-outlined text-[18px]">account_tree</span>
-            ${Object.keys(conf.subcategorias).length} subcategorías y sus conceptos
+            ${Object.keys(conf.subcategorias).length} subcategorías · límite por concepto
           </span>
           <span class="material-symbols-outlined text-[20px] transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}">expand_more</span>
         </button>
         <div class="${isOpen ? '' : 'hidden'} -mx-space-md -mb-space-md px-space-md pb-space-md pt-2 bg-surface-container-low rounded-b-xl space-y-2">
-          ${conceptsBlock(macro, subs)}
+          ${conceptsBlock(macro, subs, conceptSpent)}
         </div>
       </div>
     `;
@@ -2507,8 +2663,9 @@ function budgetInputValue(macro) {
 }
 
 function resetBudgets() {
-  if (!confirm('¿Restablecer los presupuestos sugeridos para todas las categorías?')) return;
+  if (!confirm('¿Restablecer los presupuestos sugeridos para todas las categorías? También se borran los límites por concepto.')) return;
   state.data.presupuestos = { ...PRESUPUESTOS_DEFAULT };
+  state.data.presupuestosConcepto = {};
   state.data.presupuestoMoneda = 'COP';
   state.markBudgetsDirty();
   renderAll();
@@ -2903,8 +3060,11 @@ function computeAlerts() {
   if (pending - rejected.length > 0 && state.data.googleScriptUrl) {
     alerts.push({ level: 'info', icon: 'cloud_off', title: 'Cambios sin sincronizar', text: `${pending - rejected.length} cambio(s) aún no llegan a Google Sheets. Se reintentará al recuperar la conexión.` });
   }
+  if (state.isFullSync() && state.data.sheetsVersion === 8) {
+    alerts.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v9)', text: 'Con la nueva versión de apps-script/Code.gs, los límites por concepto se guardan en la pestaña Presupuestos de la hoja y son los mismos en los dos celulares. Hoy solo están en este.' });
+  }
   if (state.isFullSync() && state.data.sheetsVersion > 0 && state.data.sheetsVersion < 8) {
-    alerts.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v8)', text: state.data.sheetsVersion < 6
+    alerts.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v9)', text: state.data.sheetsVersion < 6
       ? 'La nueva versión de apps-script/Code.gs funciona con Tablas de Google Sheets, lee tus categorías de BDGastos/BDIngresos, comparte presupuestos y recurrentes, y guarda tus cuentas, saldos y transferencias en la hoja.'
       : state.data.sheetsVersion < 7
         ? 'Con la nueva versión de apps-script/Code.gs, tus presupuestos, recurrentes, cuentas y transferencias se guardan en la hoja y son los mismos en todos tus dispositivos.'

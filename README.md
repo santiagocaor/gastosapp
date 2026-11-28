@@ -46,12 +46,14 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - Donut por categoría, barras de ingresos vs. gastos de los últimos 6 meses y top 5 de conceptos.
 - 🧾 **Movimientos**
   - Todo el historial con buscador (concepto, nota o categoría, sin importar tildes).
+  - Las **transferencias** entre cuentas y los **ajustes de saldo** aparecen en *Todos* y al filtrar por una de sus cuentas (Desde → Hacia, con fecha); no suman en ingresos ni gastos y se borran con la papelera.
   - Filtros por tipo (gastos/ingresos), categoría, **cuenta**, medio de pago, **concepto** (se ajusta a la categoría elegida) y periodo (mes elegido o todo), con totales de lo filtrado.
   - Cada movimiento muestra su fecha bajo el monto y la cuenta con que se hizo.
   - Agrupado por mes con el neto de cada uno; toca un movimiento para editarlo.
 - 💰 **Presupuesto**
   - Límites mensuales editables en línea por macro-categoría, estado de cada uno y proyección de cierre de mes.
-  - Con el script v7 los límites se guardan en la pestaña **Presupuestos** de la hoja y se comparten entre dispositivos.
+  - **Límite por concepto**: al abrir una macro-categoría aparecen sus subcategorías y conceptos (los mismos de Registrar), cada concepto con su campo de límite mensual, lo gastado en el mes y su barra. La subcategoría muestra la suma de sus conceptos y la macro-categoría también; si ninguno de sus conceptos tiene límite, la macro-categoría usa su límite general (editable como antes).
+  - Con el script v7 los límites se guardan en la pestaña **Presupuestos** de la hoja y se comparten entre dispositivos; desde la v9 también los límites por concepto.
   - Catálogo de subcategorías y conceptos dentro de cada categoría, con buscador; toca un concepto para registrarlo.
   - **Conceptos propios**: botón *Concepto* para añadir subcategorías/conceptos nuevos.
   - Los conceptos largos se muestran con un nombre corto (p. ej. “Restaurantes y bares”); en la hoja se guarda el nombre completo.
@@ -118,6 +120,12 @@ Opcional: pon una clave en `CONFIG.TOKEN` y escríbela en el campo *Clave del sc
 - **Regla de conflictos — lo último que llega a la hoja gana:** cada cambio hecho en la app se envía al momento (o queda pendiente sin conexión, como los movimientos). Al sincronizar, la hoja manda, salvo lo que el dispositivo aún no ha enviado. Los presupuestos viajan como un conjunto: el dispositivo que envía después deja los suyos. El *Último mes* nunca retrocede: si un dispositivo ya registró u omitió un mes más reciente, ese valor se conserva.
 - **Primera sincronización con la v7:** si la pestaña Presupuestos está vacía, se suben los límites de la app (si ya tiene datos, se toman los de la hoja). Los recurrentes de cada dispositivo se **suman** a los de la hoja, así no se pierde ninguno; si quedó alguno repetido, bórralo en un dispositivo y desaparece en los demás.
 - Si vacías a mano la pestaña Presupuestos, el siguiente dispositivo que sincronice la vuelve a llenar con sus límites.
+
+### Presupuesto por concepto en la hoja (v9)
+
+- La pestaña **Presupuestos** suma las columnas **Subcategoría** y **Concepto** (al final, si ya existía). Una fila con concepto es el límite de ese concepto; una sin concepto, el límite general de la macro-categoría.
+- La primera vez que un celular sincroniza con la v9, si la hoja aún no tiene conceptos, sube los límites por concepto que tenga guardados; después la hoja manda, salvo un cambio aún sin enviar.
+- Una app anterior que guarde presupuestos no borra las filas de conceptos.
 
 ### Cuentas y transferencias en la hoja (v8)
 

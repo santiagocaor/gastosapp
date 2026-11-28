@@ -1,5 +1,5 @@
 /**
- * GastosApp ⇄ Google Sheets (BDGastosApp) — protocolo v8 (cuentas, saldos y transferencias)
+ * GastosApp ⇄ Google Sheets (BDGastosApp) — protocolo v9 (presupuesto por concepto)
  *
  * Pega este archivo en Extensiones → Apps Script de tu hoja y publícalo como
  * aplicación web (Ejecutar como: tú · Acceso: cualquier usuario).
@@ -12,7 +12,8 @@
  *   upsert (o create)   → crea la fila o la actualiza si el id ya existe
  *   update              → igual que upsert
  *   delete              → borra la fila con ese id (no falla si ya no existe)
- *   setBudgets          → reemplaza la pestaña Presupuestos ({ currency, budgets: { macro: límite } })
+ *   setBudgets          → reemplaza la pestaña Presupuestos ({ currency, budgets: { macro: límite },
+ *                         conceptBudgets: [{ macro, subcategoria, concepto, limite }] })
  *   upsertRecurring     → crea o actualiza recurrentes por id ({ items: [...] })
  *   deleteRecurring     → borra recurrentes por id ({ ids: [...] })
  *   setAccounts         → reemplaza la pestaña Cuentas ({ accounts: [{ nombre, tipo, titular, saldo, fecha, activa }] })
@@ -42,6 +43,11 @@
  * Desde la v8: pestaña Cuentas (tarjetas débito/crédito y efectivo con su saldo inicial),
  * columna Cuenta en gastos, ingresos y recurrentes, y pestaña Transferencias (pagos de
  * tarjeta y movimientos entre cuentas, que no cuentan como gasto ni ingreso).
+ *
+ * Desde la v9: presupuesto por concepto. La pestaña Presupuestos tiene además Subcategoría
+ * y Concepto: una fila con concepto es el límite de ese concepto; una sin concepto, el
+ * límite general de la macro-categoría. Una app anterior (sin conceptBudgets) no borra
+ * las filas de conceptos.
  */
 
 const CONFIG = {
@@ -95,7 +101,9 @@ const CONFIG = {
       columns: [
         ['macro', 'Macro-categoría', ['macro categoria', 'macrocategoria', 'categoria']],
         ['limite', 'Límite', ['limite', 'limite mensual', 'presupuesto', 'monto']],
-        ['moneda', 'Moneda', ['moneda']]
+        ['moneda', 'Moneda', ['moneda']],
+        ['subcategoria', 'Subcategoría', ['subcategoria', 'sub categoria']],
+        ['concepto', 'Concepto', ['concepto', 'concepto de gasto']]
       ]
     },
     recurring: {
@@ -134,7 +142,7 @@ const CONFIG = {
   }
 };
 
-const VERSION = 8;
+const VERSION = 9;
 // Columnas comunes que se ubican por su encabezado: [campo, encabezado, sinónimos]
 const EXTRA_COLUMNS = [
   ['id', 'ID', ['id']],
@@ -542,40 +550,68 @@ function configRows_(ctx) {
   return readRows_(ctx).map((row, i) => ({ row: i + 2, get: f => (ctx.cols[f] > 0 ? row[ctx.cols[f] - 1] : '') }));
 }
 
-// [{ macro, limite, moneda }]; [] si la pestaña no existe o está vacía
+// [{ macro, limite, moneda, subcategoria?, concepto? }]; [] si la pestaña no existe o está vacía.
+// Las filas con concepto son límites por concepto; las demás, el límite general de la macro-categoría.
 function listBudgets_() {
   const ctx = configSheet_('budgets', false);
   if (!ctx || ctx.cols.macro < 0) return [];
   return configRows_(ctx)
-    .map(r => ({ macro: String(r.get('macro') || '').trim(), limite: toNumber_(r.get('limite')), moneda: normCurrency_(r.get('moneda')) }))
+    .map(r => {
+      const b = { macro: String(r.get('macro') || '').trim(), limite: toNumber_(r.get('limite')), moneda: normCurrency_(r.get('moneda')) };
+      const concepto = String(r.get('concepto') || '').trim();
+      if (concepto) {
+        b.subcategoria = String(r.get('subcategoria') || '').trim();
+        b.concepto = concepto;
+      }
+      return b;
+    })
     .filter(b => b.macro);
 }
 
-// Reemplaza los presupuestos: actualiza la fila de cada macro, agrega las nuevas y borra las que ya no están
+// Reemplaza los presupuestos: actualiza la fila de cada uno, agrega los nuevos y borra los que ya no están.
+// Sin conceptBudgets (app anterior a la v9) las filas de conceptos no se tocan.
 function setBudgets_(body) {
   const budgets = body.budgets && typeof body.budgets === 'object' ? body.budgets : null;
   if (!budgets) return { ok: false, error: 'Faltan los presupuestos' };
+  const withConcepts = Array.isArray(body.conceptBudgets);
   const moneda = normCurrency_(body.currency);
   const ctx = configSheet_('budgets', true);
   const { sh, cols } = ctx;
-  const key = v => String(v || '').trim().toLowerCase();
-  const wanted = Object.keys(budgets).filter(m => String(m).trim());
+  const norm = v => String(v || '').trim().toLowerCase();
+  const keyOf = (m, sub, c) => c ? [norm(m), norm(sub), norm(c)].join('\u0001') : norm(m);
+  const wanted = {}; // clave → { macro, subcategoria, concepto, limite }
+  Object.keys(budgets).filter(m => String(m).trim()).forEach(m => {
+    wanted[keyOf(m)] = { macro: String(m).trim(), subcategoria: '', concepto: '', limite: toNumber_(budgets[m]) };
+  });
+  if (withConcepts) {
+    body.conceptBudgets.forEach(c => {
+      if (!c || !String(c.macro || '').trim() || !String(c.concepto || '').trim()) return;
+      wanted[keyOf(c.macro, c.subcategoria, c.concepto)] = { macro: String(c.macro).trim(), subcategoria: String(c.subcategoria || '').trim(), concepto: String(c.concepto).trim(), limite: toNumber_(c.limite) };
+    });
+  }
+  const writesFor = w => {
+    const out = [[cols.macro, w.macro, 'Macro-categoría'], [cols.limite, w.limite, 'Límite'], [cols.moneda, moneda, 'Moneda']];
+    if (withConcepts) out.push([cols.subcategoria, w.subcategoria, 'Subcategoría'], [cols.concepto, w.concepto, 'Concepto']);
+    return out;
+  };
   const seen = {};
   const remove = [];
   configRows_(ctx).forEach(r => {
-    const m = key(r.get('macro'));
+    const m = norm(r.get('macro'));
     if (!m) return;
-    const name = wanted.find(w => key(w) === m);
-    if (!name || seen[m]) { remove.push(r.row); return; } // ya no existe o está repetida
-    seen[m] = true;
-    writeRow_(sh, r.row, [[cols.limite, toNumber_(budgets[name]), 'Límite'], [cols.moneda, moneda, 'Moneda']], false);
+    const c = norm(r.get('concepto'));
+    if (c && !withConcepts) return; // app anterior: las filas de conceptos se conservan
+    const k = keyOf(r.get('macro'), r.get('subcategoria'), r.get('concepto'));
+    if (!wanted[k] || seen[k]) { remove.push(r.row); return; } // ya no existe o está repetida
+    seen[k] = true;
+    // Fila existente: se conservan los nombres tal como están escritos en la hoja
+    writeRow_(sh, r.row, [[cols.limite, wanted[k].limite, 'Límite'], [cols.moneda, moneda, 'Moneda']], false);
   });
   remove.sort((a, b) => b - a).forEach(r => sh.deleteRow(r));
-  wanted.filter(w => !seen[key(w)]).forEach(name => {
-    const row = lastDataRow_(ctx) + 1;
-    writeRow_(sh, row, [[cols.macro, String(name).trim(), 'Macro-categoría'], [cols.limite, toNumber_(budgets[name]), 'Límite'], [cols.moneda, moneda, 'Moneda']], true);
+  Object.keys(wanted).filter(k => !seen[k]).forEach(k => {
+    writeRow_(sh, lastDataRow_(ctx) + 1, writesFor(wanted[k]), true);
   });
-  return { ok: true, action: 'setBudgets', count: wanted.length };
+  return { ok: true, action: 'setBudgets', count: Object.keys(wanted).length };
 }
 
 // Id de recurrente sin "_" (los movimientos generados usan rec_<plantilla>_<AAAA-MM>)
