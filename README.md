@@ -14,7 +14,7 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - Barra de presupuesto global con lo que queda y los días restantes del mes.
   - Recurrentes por confirmar, conversor de divisas plegable y los últimos 5 movimientos.
   - **Impuestos Quebec** (plegable, como el conversor): escribe el precio en CAD y calcula TPS/GST 5 % (federal) + TVQ/QST 9,975 % (provincial) y el total, con un botón para copiarlo.
-- ➕ **Registrar**
+- ➕ **Registrar** (desde los botones *Añadir Gasto* y *Añadir Ingreso* de Inicio)
   - Gastos por macro-categoría → subcategoría → concepto (Necesidades, Deseos, Deudas, Ahorros, Inversiones).
   - Ingresos por tipo → concepto.
   - **Monto en CAD o COP** (CAD por defecto) con la equivalencia en la otra moneda.
