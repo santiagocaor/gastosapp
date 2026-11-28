@@ -714,6 +714,25 @@ class AppState {
     this.markBudgetsDirty();
   }
 
+  // Gastado que se compara con el presupuesto. En una macro-categoría con límites por concepto
+  // solo cuentan los conceptos con límite; lo demás va aparte (fuera = sin límite).
+  // Devuelve { spent: { macro: COP }, fuera: { macro: COP } }
+  budgetSpent(gastos) {
+    const spent = {};
+    const fuera = {};
+    macroList().forEach(m => { spent[m] = 0; fuera[m] = 0; });
+    const budgeted = this.conceptBudgetsOf();
+    const keys = new Set(budgeted.map(c => budgetKey(c.macro, c.sub, c.concepto)));
+    const byConcept = new Set(budgeted.map(c => c.macro));
+    gastos.forEach(g => {
+      const m = g.macroCategoria;
+      if (spent[m] === undefined) return;
+      if (!byConcept.has(m) || keys.has(budgetKey(m, g.subcategoria, g.concepto))) spent[m] += itemCOP(g);
+      else fuera[m] += itemCOP(g);
+    });
+    return { spent, fuera };
+  }
+
   supportsConceptBudgets() {
     return this.isFullSync() && this.data.sheetsVersion >= 9;
   }
@@ -1759,7 +1778,9 @@ function setText(id, text) {
 
 // Resumen del presupuesto de un mes: gastado, límite, restante y días que quedan
 function budgetSummary(monthKey) {
-  const spent = state.getGastosMes(monthKey);
+  // Lo gastado en conceptos sin límite (de categorías con límites por concepto) no cuenta
+  const { fuera } = state.budgetSpent(state.gastosEntre(...state.monthBounds(monthKey)));
+  const spent = state.getGastosMes(monthKey) - Object.values(fuera).reduce((a, v) => a + v, 0);
   const budget = state.getGlobalBudget();
   const curKey = currentMonthKey();
   const daysLeft = monthKey === curKey ? daysInMonth(monthKey) - new Date().getDate() + 1 : 0;
@@ -2410,13 +2431,25 @@ function conceptsBlock(macro, subs, conceptSpent = {}) {
   const cur = displayCurrency() === 'CAD' ? 'CA$' : '$';
   return subs.map(([sub, list]) => {
     const subLimit = state.conceptBudgetsOf(macro, sub).reduce((a, c) => a + state.budgetToCOP(c.limite), 0);
-    const subSpent = list.reduce((a, c) => a + (conceptSpent[budgetKey(macro, sub, c)] || 0), 0);
+    // Todo lo gastado en la subcategoría (también conceptos que ya no están en el catálogo)
+    const prefix = budgetKey(macro, sub, '').slice(0, -3); // '["macro","sub",' sin el concepto
+    const allKeys = Object.keys(conceptSpent).filter(k => k.startsWith(prefix));
+    const subTotal = allKeys.reduce((a, k) => a + conceptSpent[k], 0);
+    const subSpent = allKeys.filter(k => state.data.presupuestosConcepto[k] > 0).reduce((a, k) => a + conceptSpent[k], 0);
+    const subFuera = subTotal - subSpent;
+    const subPct = subLimit > 0 ? (subSpent / subLimit) * 100 : 0;
+    const head = subLimit > 0
+      ? `<span class="text-[11px] shrink-0 text-right ${subPct > 100 ? 'text-error font-semibold' : 'text-on-surface-variant'}">${state.formatMoney(subSpent)} de <b class="text-on-surface">${state.formatMoney(subLimit)}</b> · ${Math.round(subPct)}%</span>`
+      : `<span class="text-[11px] text-on-surface-variant shrink-0 text-right">Gastado ${state.formatMoney(subTotal)}</span>`;
     return `
     <div class="p-2.5 bg-surface-container-lowest rounded-lg shadow-xs space-y-1.5">
       <div class="flex items-center justify-between gap-2">
         <span class="text-body-md font-semibold text-on-surface min-w-0 truncate">${escapeHtml(sub)}</span>
-        <span class="text-[11px] text-on-surface-variant shrink-0 text-right">${state.formatMoney(subSpent)}${subLimit > 0 ? ` de <b class="text-on-surface">${state.formatMoney(subLimit)}</b>` : ''}</span>
+        ${head}
       </div>
+      ${subLimit > 0 ? `
+        <div class="w-full h-2 rounded-full bg-surface-container-high overflow-hidden"><div class="h-full rounded-full ${subPct >= 85 ? 'bg-error' : 'bg-secondary'}" style="width: ${Math.min(subPct, 100)}%"></div></div>
+        <p class="text-[11px] ${subLimit - subSpent < 0 ? 'text-error' : 'text-secondary'}">${subLimit - subSpent < 0 ? `Excedido por ${state.formatMoney(subSpent - subLimit)}` : `Quedan ${state.formatMoney(subLimit - subSpent)}`}${subFuera > 0 ? `<span class="text-on-surface-variant"> · + ${state.formatMoney(subFuera)} en conceptos sin límite</span>` : ''}</p>` : ''}
       ${list.map(c => {
         const attrs = `data-macro="${m}" data-sub="${escapeHtml(sub)}" data-concepto="${escapeHtml(c)}"`;
         const custom = isCustomConcept(macro, sub, c);
@@ -2576,7 +2609,7 @@ function renderBudgetsView() {
   if (heroBar) heroBar.style.width = `${b.pct}%`;
 
   const monthGastos = state.gastosEntre(...state.monthBounds(key));
-  const macroTotals = state.macroTotals(monthGastos);
+  const { spent: macroTotals, fuera: macroFuera } = state.budgetSpent(monthGastos);
   // Gastado del mes por concepto (clave = budgetKey)
   const conceptSpent = {};
   monthGastos.forEach(g => {
@@ -2632,7 +2665,7 @@ function renderBudgetsView() {
           <div class="h-full rounded-full transition-all duration-500 ${pctRaw >= 85 ? 'bg-error' : 'bg-secondary'}" style="width: ${Math.min(pctRaw, 100)}%;"></div>
         </div>
         <div class="flex items-center justify-between gap-3">
-          <span class="text-body-sm text-on-surface-variant">Gastado <b class="text-on-surface">${state.formatMoney(spent)}</b></span>
+          <span class="text-body-sm text-on-surface-variant">Gastado <b class="text-on-surface">${state.formatMoney(spent)}</b>${macroFuera[macro] > 0 ? `<span class="block text-[11px]" title="Gastos de conceptos sin límite: no cuentan contra el presupuesto">+ ${state.formatMoney(macroFuera[macro])} sin límite</span>` : ''}</span>
           ${limitField}
         </div>
         <button type="button" class="w-full pt-1 flex items-center justify-between text-body-sm text-secondary font-semibold" data-action="toggle-acc" data-macro="${m}" aria-expanded="${isOpen}">
@@ -3036,7 +3069,7 @@ function renderTopConcepts(gastos, totalSpent) {
 // --------------------------------------------------------
 function computeAlerts() {
   const key = currentMonthKey();
-  const macroTotals = state.macroTotals(state.gastosEntre(...state.monthBounds(key)));
+  const { spent: macroTotals } = state.budgetSpent(state.gastosEntre(...state.monthBounds(key)));
   const alerts = [];
 
   macroList().forEach(macro => {
