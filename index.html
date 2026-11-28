@@ -711,6 +711,17 @@
           <div id="statConceptLine"></div>
         </div>
 
+        <!-- Presupuesto vs. gastado por concepto -->
+        <div class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-secondary text-[22px]">fact_check</span>
+            <h2 class="font-headline-sm text-on-surface">Presupuesto vs. gastado</h2>
+          </div>
+          <p class="text-[11px] text-on-surface-variant -mt-1"><span id="statBudgetPeriod"></span>. Conceptos con límite, los más cerca del tope primero.</p>
+          <p id="statBudgetSummary" class="text-[12px]"></p>
+          <div id="statBudgetVsSpent" class="flex flex-col gap-3"></div>
+        </div>
+
         <!-- Top conceptos -->
         <div class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm mb-4">
           <div class="flex items-center gap-2">

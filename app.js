@@ -2811,7 +2811,94 @@ function renderStatisticsView() {
   renderMonthlyBars();
   renderSpendingTrend();
   renderConceptTrend();
+  renderBudgetVsSpent(r, gastos);
   renderTopConcepts(gastos, totalSpent);
+}
+
+// Cuántos meses de presupuesto corresponden al periodo de Estadísticas
+function budgetMonthsFor(period, monthKey) {
+  const cur = currentMonthKey();
+  if (period === 'semana') return 7 / (365.25 / 12);
+  // Meses entre dos claves AAAA-MM (ambas incluidas)
+  const count = (from, to) => {
+    let n = 0;
+    for (let k = from; k <= to && n < 600; k = shiftMonth(k, 1)) n++;
+    return n;
+  };
+  const first = firstDataMonth(); // antes del primer registro no hay gastos que comparar
+  if (period === 'anio') {
+    const y = monthKey.slice(0, 4);
+    const from = `${y}-01` > first ? `${y}-01` : first;
+    const to = y < cur.slice(0, 4) ? `${y}-12` : cur;
+    return Math.max(1, count(from, to));
+  }
+  if (period === 'total') return Math.max(1, count(first, cur));
+  return 1;
+}
+
+// Presupuesto vs. gastado de cada concepto con límite, agrupado por macro-categoría
+function renderBudgetVsSpent(r, gastos) {
+  const box = document.getElementById('statBudgetVsSpent');
+  if (!box) return;
+  const budgeted = state.conceptBudgetsOf();
+  const months = budgetMonthsFor(ui.statsPeriod, ui.viewMonth);
+  setText('statBudgetPeriod', ui.statsPeriod === 'mes' ? r.label
+    : ui.statsPeriod === 'semana' ? 'Últimos 7 días · presupuesto proporcional'
+    : `${r.label} · ${Math.round(months)} mes${Math.round(months) === 1 ? '' : 'es'} de presupuesto`);
+  if (budgeted.length === 0) {
+    setText('statBudgetSummary', '');
+    box.innerHTML = `<p class="text-body-sm text-on-surface-variant text-center py-3">Aún no hay conceptos con límite. Asígnalos en <button type="button" data-action="goto" data-view="presupuestos" class="text-secondary font-semibold underline">Presupuesto</button>: abre una categoría y escribe el límite de cada concepto.</p>`;
+    return;
+  }
+  const spentBy = {};
+  gastos.forEach(g => {
+    const k = budgetKey(g.macroCategoria, g.subcategoria, g.concepto);
+    spentBy[k] = (spentBy[k] || 0) + itemCOP(g);
+  });
+  const rows = budgeted.map(c => {
+    const limit = state.budgetToCOP(c.limite) * months;
+    const spent = spentBy[budgetKey(c.macro, c.sub, c.concepto)] || 0;
+    return { ...c, limit, spent, pct: limit > 0 ? (spent / limit) * 100 : 0 };
+  });
+  const over = rows.filter(x => x.pct > 100).length;
+  const near = rows.filter(x => x.pct >= 85 && x.pct <= 100).length;
+  const ok = rows.length - over - near;
+  document.getElementById('statBudgetSummary').innerHTML = [
+    [ok, ok === 1 ? 'va bien' : 'van bien', 'text-secondary'], [near, 'cerca del tope', 'text-on-surface-variant'], [over, over === 1 ? 'se pasó' : 'se pasaron', 'text-error']
+  ].filter(([n]) => n > 0).map(([n, t, c]) => `<span class="${c} font-semibold">${n} ${t}</span>`).join('<span class="text-outline"> · </span>');
+
+  // Macro-categorías en el orden del catálogo; dentro, los más cerca del límite primero
+  const order = macroList();
+  const macros = [...new Set(rows.map(x => x.macro))].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
+  box.innerHTML = macros.map(m => {
+    const list = rows.filter(x => x.macro === m).sort((a, b) => b.pct - a.pct);
+    const tl = list.reduce((a, x) => a + x.limit, 0);
+    const ts = list.reduce((a, x) => a + x.spent, 0);
+    return `
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between gap-2 text-body-sm">
+          <span class="flex items-center gap-1.5 font-bold text-on-surface min-w-0">
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${macroConf(m).color}"></span><span class="truncate">${escapeHtml(m)}</span>
+          </span>
+          <span class="shrink-0 ${ts > tl ? 'text-error font-semibold' : 'text-on-surface-variant'}">${state.formatMoney(ts, { compact: true })} de ${state.formatMoney(tl, { compact: true })}</span>
+        </div>
+        ${list.map(x => {
+          const bad = x.pct > 100;
+          const color = bad ? 'bg-error' : x.pct >= 85 ? 'bg-[#e07b00]' : 'bg-secondary';
+          return `
+            <div class="space-y-1" title="${escapeHtml(x.sub)} › ${escapeHtml(x.concepto)}: ${state.formatMoney(x.spent)} de ${state.formatMoney(x.limit)}">
+              <div class="flex items-baseline justify-between gap-2">
+                <span class="text-body-sm text-on-surface min-w-0 truncate">${escapeHtml(shortConcept(x.concepto))}</span>
+                <span class="text-[11px] whitespace-nowrap ${bad ? 'text-error font-semibold' : 'text-on-surface-variant'}">${state.formatMoney(x.spent, { compact: true })} de ${state.formatMoney(x.limit, { compact: true })} · ${Math.round(x.pct)}%</span>
+              </div>
+              <div class="relative w-full h-3 rounded-full bg-surface-container-high overflow-hidden">
+                <div class="absolute inset-y-0 left-0 rounded-full ${color}" style="width: ${Math.min(x.pct, 100)}%"></div>
+              </div>
+              ${bad ? `<p class="text-[11px] text-error">Excedido por ${state.formatMoney(x.spent - x.limit)}</p>` : ''}
+            </div>`;
+        }).join('')}
+      </div>`;
+  }).join('<hr class="border-slate-100"/>');
 }
 
 // Primer mes con algún registro (gasto o ingreso); si no hay datos, el mes que se está viendo

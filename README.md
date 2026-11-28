@@ -43,6 +43,7 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - Ingresos, ahorro neto y ritmo de gasto diario del periodo.
   - **Evolución de gastos**: una línea por macro-categoría con su gasto de cada mes (máximo 12, desde el primer registro), leyenda con el nombre de cada una y el promedio mensual. «Últimos 6 meses» muestra el valor sobre cada barra y también parte del primer registro.
   - **Evolución por concepto**: misma gráfica de líneas, pero eliges la categoría y, en una lista desplegable con casillas, qué conceptos dibujar (al elegir categoría quedan marcados los 3 con más gasto; «Todos» / «Ninguno» marca o desmarca todos).
+  - **Presupuesto vs. gastado**: una barra por cada concepto con límite (gastado sobre el límite, verde, naranja desde el 85 % y rojo si se pasó, con "Excedido por…"), agrupados por macro-categoría con su total y ordenados de más cerca a más lejos del tope. Arriba, cuántos van bien, cerca del tope o se pasaron. En *Año* y *Total* el límite se multiplica por los meses desde el primer registro; en *Semana*, proporcional a 7 días.
   - Donut por categoría, barras de ingresos vs. gastos de los últimos 6 meses y top 5 de conceptos.
 - 🧾 **Movimientos**
   - Todo el historial con buscador (concepto, nota o categoría, sin importar tildes).
