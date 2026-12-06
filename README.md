@@ -10,7 +10,7 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
 
 - 📊 **Inicio**
   - **Saldo en cuentas** (con modo privacidad): el mismo total de la pestaña Cuentas, en CAD (disponible en débito y efectivo menos la deuda de las tarjetas); al tocarlo se abre Cuentas. Debajo, el resultado del mes, ingresos y gastos del mes y tasa de ahorro, y cuántos movimientos sin cuenta quedan fuera del saldo.
-  - Selector de mes para revisar meses anteriores (también lo usan Movimientos, Estadísticas y Presupuesto).
+  - Selector de mes para revisar meses anteriores. Movimientos, Estadísticas y Presupuesto tienen el mismo selector arriba (‹ Noviembre 2026 ›) y comparten el mes: cambiarlo en una pantalla lo cambia en todas; tocar el nombre vuelve al mes actual.
   - Barra de presupuesto global con lo que queda y los días restantes del mes.
   - Recurrentes por confirmar, conversor de divisas plegable y los últimos 5 movimientos.
   - **Impuestos Quebec** (plegable, como el conversor): escribe el precio en CAD y calcula TPS/GST 5 % (federal) + TVQ/QST 9,975 % (provincial) y el total, con un botón para copiarlo.

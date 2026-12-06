@@ -590,6 +590,21 @@
       <!-- ============================================== -->
       <section id="view-estadisticas" class="view-panel px-margin space-y-space-md">
 
+        <!-- Mes (el mismo de Inicio) -->
+        <div class="month-picker flex items-center justify-between bg-surface-container-lowest rounded-xl shadow-xs px-1 h-11 mt-space-xs">
+          <button aria-label="Mes anterior" data-action="month-prev" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
+            <span class="material-symbols-outlined text-[22px]">chevron_left</span>
+          </button>
+          <button type="button" data-action="month-today" class="flex items-center gap-1.5 text-label-lg font-bold text-on-surface">
+            <span class="material-symbols-outlined text-[18px] text-secondary">calendar_month</span>
+            <span data-month-label>Mes</span>
+            <span data-month-today class="hidden text-[11px] font-semibold text-secondary">· ir a hoy</span>
+          </button>
+          <button aria-label="Mes siguiente" data-action="month-next" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
+            <span class="material-symbols-outlined text-[22px]">chevron_right</span>
+          </button>
+        </div>
+
         <!-- Selector de periodo -->
         <div id="statPeriodPills" class="w-full flex items-center justify-between bg-surface-container-low p-1 rounded-xl shadow-xs">
           <button data-action="stats-period" data-period="semana" class="flex-1 py-1.5 px-space-xs text-center rounded-lg font-label-md text-on-surface-variant hover:text-on-surface transition-all" type="button">Semana</button>
@@ -597,7 +612,7 @@
           <button data-action="stats-period" data-period="anio" class="flex-1 py-1.5 px-space-xs text-center rounded-lg font-label-md text-on-surface-variant hover:text-on-surface transition-all" type="button">Año</button>
           <button data-action="stats-period" data-period="total" class="flex-1 py-1.5 px-space-xs text-center rounded-lg font-label-md text-on-surface-variant hover:text-on-surface transition-all" type="button">Total</button>
         </div>
-        <p class="text-[11px] text-outline -mt-2 text-center">"Mes" y "Año" siguen el mes elegido en Inicio.</p>
+        <p class="text-[11px] text-outline -mt-2 text-center">"Mes" y "Año" usan el mes elegido arriba.</p>
 
         <!-- Metric Overview Card (Hero) -->
         <div class="relative overflow-hidden rounded-xl bg-primary-container text-on-primary p-space-lg shadow-xl">
@@ -738,6 +753,21 @@
       <!-- ============================================== -->
       <section id="view-movimientos" class="view-panel px-margin space-y-space-sm pb-6">
 
+        <!-- Mes (el mismo de Inicio) -->
+        <div class="month-picker flex items-center justify-between bg-surface-container-lowest rounded-xl shadow-xs px-1 h-11 mt-space-xs">
+          <button aria-label="Mes anterior" data-action="month-prev" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
+            <span class="material-symbols-outlined text-[22px]">chevron_left</span>
+          </button>
+          <button type="button" data-action="month-today" class="flex items-center gap-1.5 text-label-lg font-bold text-on-surface">
+            <span class="material-symbols-outlined text-[18px] text-secondary">calendar_month</span>
+            <span data-month-label>Mes</span>
+            <span data-month-today class="hidden text-[11px] font-semibold text-secondary">· ir a hoy</span>
+          </button>
+          <button aria-label="Mes siguiente" data-action="month-next" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
+            <span class="material-symbols-outlined text-[22px]">chevron_right</span>
+          </button>
+        </div>
+
         <!-- Buscador -->
         <div class="relative flex items-center bg-surface-container-lowest rounded-xl shadow-xs px-3 h-11 mt-space-xs">
           <span class="material-symbols-outlined text-outline text-[20px] shrink-0">search</span>
@@ -762,7 +792,7 @@
         </div>
         <label class="sr-only" for="movConcept">Concepto</label>
         <select id="movConcept" class="w-full h-9 px-2 rounded-lg bg-surface-container-low text-on-surface text-label-md border border-slate-200 outline-none focus:ring-2 focus:ring-secondary"></select>
-        <p class="text-[11px] text-outline">El mes se cambia con las flechas de Inicio. Toca un movimiento para editarlo.</p>
+        <p class="text-[11px] text-outline">Elige el mes arriba (toca su nombre para volver al actual). Toca un movimiento para editarlo.</p>
 
         <!-- Resumen de lo filtrado -->
         <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface-container-lowest shadow-xs text-label-md">
@@ -809,6 +839,21 @@
       </section>
 
       <section id="view-presupuestos" class="view-panel px-margin space-y-space-md">
+
+        <!-- Mes (el mismo de Inicio) -->
+        <div class="month-picker flex items-center justify-between bg-surface-container-lowest rounded-xl shadow-xs px-1 h-11 mt-space-xs">
+          <button aria-label="Mes anterior" data-action="month-prev" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
+            <span class="material-symbols-outlined text-[22px]">chevron_left</span>
+          </button>
+          <button type="button" data-action="month-today" class="flex items-center gap-1.5 text-label-lg font-bold text-on-surface">
+            <span class="material-symbols-outlined text-[18px] text-secondary">calendar_month</span>
+            <span data-month-label>Mes</span>
+            <span data-month-today class="hidden text-[11px] font-semibold text-secondary">· ir a hoy</span>
+          </button>
+          <button aria-label="Mes siguiente" data-action="month-next" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
+            <span class="material-symbols-outlined text-[22px]">chevron_right</span>
+          </button>
+        </div>
 
         <div class="relative overflow-hidden bg-primary-container text-on-primary rounded-xl p-space-lg shadow-xl">
           <div class="absolute -right-8 -top-8 w-40 h-40 bg-secondary-container/10 rounded-full blur-2xl pointer-events-none"></div>

@@ -1564,6 +1564,7 @@ function initActions() {
       case 'goto': switchView(d.view); break;
       case 'month-prev': changeViewMonth(-1); break;
       case 'month-next': changeViewMonth(1); break;
+      case 'month-today': changeViewMonth(0); break;
       case 'mov-type':
         ui.mov.type = d.type;
         renderMovementsView();
@@ -1695,10 +1696,31 @@ function initActions() {
 }
 
 function changeViewMonth(delta) {
-  const next = shiftMonth(ui.viewMonth, delta);
-  if (next > currentMonthKey()) return;
+  const next = delta === 0 ? currentMonthKey() : shiftMonth(ui.viewMonth, delta);
+  if (next > currentMonthKey() || next === ui.viewMonth) return;
   ui.viewMonth = next;
+  // En Movimientos, elegir un mes muestra ese mes (no "Todo")
+  if (state.data.activeTab === 'movimientos') ui.mov.period = 'mes';
   renderAll();
+}
+
+// Selectores de mes de Movimientos, Estadísticas y Presupuesto (comparten el mes con Inicio)
+function renderMonthPickers() {
+  const key = ui.viewMonth;
+  const isCurrent = key === currentMonthKey();
+  document.querySelectorAll('.month-picker').forEach(p => {
+    const label = p.querySelector('[data-month-label]');
+    if (label) {
+      label.textContent = `${capitalize(monthLabel(key))} ${key.slice(0, 4)}`;
+      label.title = isCurrent ? 'Mes actual' : 'Volver al mes actual';
+    }
+    const next = p.querySelector('[data-action="month-next"]');
+    if (next) {
+      next.disabled = isCurrent;
+      next.classList.toggle('opacity-30', isCurrent);
+    }
+    p.querySelector('[data-month-today]')?.classList.toggle('hidden', isCurrent);
+  });
 }
 
 function initPrivacyToggle() {
@@ -1737,6 +1759,7 @@ function updateBalance() {
 // RENDER
 // ========================================================
 function renderAll() {
+  renderMonthPickers();
   updateBalance();
   renderDashboard();
   renderMovementsList();
