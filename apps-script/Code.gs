@@ -1,5 +1,5 @@
 /**
- * GastosApp ⇄ Google Sheets (BDGastosApp) — protocolo v9 (presupuesto por concepto)
+ * GastosApp ⇄ Google Sheets (BDGastosApp) — protocolo v10 (catálogo de gastos editable desde la app)
  *
  * Pega este archivo en Extensiones → Apps Script de tu hoja y publícalo como
  * aplicación web (Ejecutar como: tú · Acceso: cualquier usuario).
@@ -18,6 +18,10 @@
  *   deleteRecurring     → borra recurrentes por id ({ ids: [...] })
  *   setAccounts         → reemplaza la pestaña Cuentas ({ accounts: [{ nombre, tipo, titular, saldo, fecha, activa }] })
  *   upsert/delete con type 'transferencia' → pestaña Transferencias (entre cuentas)
+ *   addCatalog          → agrega macro-categoría / subcategoría / concepto a BDGastos
+ *   renameCatalog       → renombra (o combina con uno existente) en BDGastos y en Registro de Gastos
+ *                         ({ from: [macro, sub?, concepto?], to: [mismo nivel] })
+ *   deleteCatalog       → quita de BDGastos ({ from: [...] }); se niega si hay gastos con ese nombre
  *
  * Funciona con rangos normales o con Tablas de Google Sheets: cada columna se
  * ubica por su encabezado (fila 1), así que puedes reordenarlas o agregar otras.
@@ -48,6 +52,10 @@
  * y Concepto: una fila con concepto es el límite de ese concepto; una sin concepto, el
  * límite general de la macro-categoría. Una app anterior (sin conceptBudgets) no borra
  * las filas de conceptos.
+ *
+ * Desde la v10: el catálogo de gastos (BDGastos) se edita desde la app. Renombrar también
+ * cambia los gastos ya registrados; si el nombre nuevo ya existe, se combinan (así se
+ * "elimina moviendo" a otro). Los presupuestos y recurrentes los actualiza la app.
  */
 
 const CONFIG = {
@@ -142,7 +150,7 @@ const CONFIG = {
   }
 };
 
-const VERSION = 9;
+const VERSION = 10;
 // Columnas comunes que se ubican por su encabezado: [campo, encabezado, sinónimos]
 const EXTRA_COLUMNS = [
   ['id', 'ID', ['id']],
@@ -196,6 +204,10 @@ function handle_(body) {
         return json_({ ok: true, version: VERSION, catalog: catalog_() });
       case 'addCatalog':
         return json_(addCatalog_(body));
+      case 'renameCatalog':
+        return json_(renameCatalog_(body));
+      case 'deleteCatalog':
+        return json_(deleteCatalog_(body));
       case 'create':
       case 'update':
       case 'upsert':
@@ -841,6 +853,102 @@ function addCatalog_(body) {
   }
   [macro, sub, concepto].forEach((v, i) => sh.getRange(row, cols[i]).setValue(v));
   return { ok: true, action: 'addCatalog', row: row };
+}
+
+// ---------- Editar el catálogo de gastos (v10) ----------
+
+// ['Macro', 'Sub', 'Concepto'] con 1 a 3 niveles; null si no es válida
+function catalogPath_(v) {
+  const a = Array.isArray(v) ? v.map(x => String(x == null ? '' : x).trim()) : [];
+  while (a.length && !a[a.length - 1]) a.pop();
+  return a.length >= 1 && a.length <= 3 && a.every(x => x) ? a : null;
+}
+
+function samePrefix_(vals, path) {
+  return path.every((p, i) => String(vals[i] == null ? '' : vals[i]).trim().toLowerCase() === p.toLowerCase());
+}
+
+// BDGastos con sus columnas [macro, sub, concepto]; null si no existe o no las tiene
+function catalogCtx_() {
+  const conf = CONFIG.CATALOG.gasto;
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(conf.name);
+  if (!sh) return null;
+  const header = headerRow_(sh);
+  const cols = ['macro', 'sub', 'concepto'].map(k => findColumn_(header, conf[k]));
+  return cols.some(c => c < 0) ? null : { sh, cols, width: header.length };
+}
+
+// Filas (desde la 2) cuyo [macro, sub, concepto] empieza por `path`
+function prefixRows_(sh, cols, lastRow, path) {
+  if (lastRow < 2) return [];
+  const values = sh.getRange(2, 1, lastRow - 1, sh.getLastColumn()).getValues();
+  const out = [];
+  values.forEach((row, i) => { if (samePrefix_(cols.map(c => row[c - 1]), path)) out.push(i + 2); });
+  return out;
+}
+
+// Cambia el prefijo `from` por `to` en esas columnas; devuelve cuántas filas cambió
+function replacePrefix_(sh, cols, lastRow, from, to, sheetName) {
+  if (lastRow < 2) return 0;
+  const ranges = cols.slice(0, from.length).map(c => sh.getRange(2, c, lastRow - 1, 1));
+  const values = ranges.map(r => r.getValues());
+  let changed = 0;
+  for (let i = 0; i < lastRow - 1; i++) {
+    if (!samePrefix_(values.map(v => v[i][0]), from)) continue;
+    values.forEach((v, k) => { v[i][0] = to[k]; });
+    changed++;
+  }
+  if (!changed) return 0;
+  try {
+    ranges.forEach((r, k) => r.setValues(values[k]));
+    SpreadsheetApp.flush();
+  } catch (err) {
+    throw new Error(`${sheetName}: la hoja rechazó el cambio (¿una lista desplegable que no admite «${to.join(' › ')}»?): ${err && err.message || err}`);
+  }
+  return changed;
+}
+
+// Quita filas repetidas de BDGastos (quedan al combinar dos nombres)
+function dedupeCatalog_(cat) {
+  const last = cat.sh.getLastRow();
+  if (last < 2) return;
+  const seen = {};
+  const remove = [];
+  cat.sh.getRange(2, 1, last - 1, cat.width).getValues().forEach((row, i) => {
+    const vals = cat.cols.map(c => String(row[c - 1] || '').trim().toLowerCase());
+    if (!vals.every(v => v)) return;
+    const k = vals.join('\u0001');
+    if (seen[k]) remove.push(i + 2); else seen[k] = true;
+  });
+  remove.sort((a, b) => b - a).forEach(r => cat.sh.deleteRow(r));
+}
+
+function renameCatalog_(body) {
+  const from = catalogPath_(body.from);
+  const to = catalogPath_(body.to);
+  if (!from || !to || from.length !== to.length) return { ok: false, error: 'Ruta del catálogo inválida' };
+  const cat = catalogCtx_();
+  if (!cat) return { ok: false, error: 'La pestaña ' + CONFIG.CATALOG.gasto.name + ' no existe o no tiene las columnas esperadas' };
+  // Primero el catálogo (así las listas desplegables ya aceptan el nombre nuevo) y luego los gastos
+  const catalogRows = replacePrefix_(cat.sh, cat.cols, cat.sh.getLastRow(), from, to, CONFIG.CATALOG.gasto.name);
+  dedupeCatalog_(cat);
+  const g = sheet_('gasto');
+  const records = replacePrefix_(g.sh, [g.cols.macroCategoria, g.cols.subcategoria, g.cols.concepto], lastDataRow_(g), from, to, CONFIG.SHEETS.gasto.name);
+  return { ok: true, action: 'renameCatalog', catalogRows: catalogRows, records: records };
+}
+
+function deleteCatalog_(body) {
+  const from = catalogPath_(body.from);
+  if (!from) return { ok: false, error: 'Ruta del catálogo inválida' };
+  const cat = catalogCtx_();
+  if (!cat) return { ok: false, error: 'La pestaña ' + CONFIG.CATALOG.gasto.name + ' no existe o no tiene las columnas esperadas' };
+  // Nunca deja gastos con un nombre que ya no está en el catálogo
+  const g = sheet_('gasto');
+  const used = prefixRows_(g.sh, [g.cols.macroCategoria, g.cols.subcategoria, g.cols.concepto], lastDataRow_(g), from).length;
+  if (used) return { ok: false, error: `Hay ${used} gasto(s) en la hoja con «${from.join(' › ')}»: muévelos a otro antes de eliminarlo.` };
+  const rows = prefixRows_(cat.sh, cat.cols, cat.sh.getLastRow(), from);
+  rows.sort((a, b) => b - a).forEach(r => cat.sh.deleteRow(r));
+  return { ok: true, action: 'deleteCatalog', deleted: rows.length };
 }
 
 // ---------- Preparar la hoja (se ejecuta una vez desde el menú GastosApp) ----------

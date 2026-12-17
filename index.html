@@ -153,12 +153,6 @@
         </div>
 
         <div class="flex items-center gap-space-xs shrink-0">
-          <!-- Moneda en que se muestran los montos -->
-          <button data-action="toggle-display-currency" aria-label="Cambiar moneda de los montos" title="Ver montos en CAD o COP" class="h-8 px-2.5 rounded-full flex items-center gap-1 bg-surface-container-low text-on-surface hover:bg-surface-container text-label-md font-bold transition-colors" type="button">
-            <span class="material-symbols-outlined text-[16px] text-secondary">currency_exchange</span>
-            <span id="displayCurrencyLabel">CAD</span>
-          </button>
-
           <!-- Notificaciones -->
           <button aria-label="Notificaciones" data-action="open-modal" data-modal="notificationsModal" class="relative w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors" type="button">
             <span class="material-symbols-outlined text-[22px]">notifications</span>
@@ -166,8 +160,9 @@
           </button>
 
           <!-- Ajustes y datos -->
-          <button id="openSheetsConfigBtn" data-action="open-modal" data-modal="sheetsConfigModal" aria-label="Ajustes y datos" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:text-secondary hover:bg-surface-container-low transition-colors" type="button" title="Ajustes, Google Sheets y respaldos">
+          <button id="openSheetsConfigBtn" data-action="open-modal" data-modal="sheetsConfigModal" aria-label="Ajustes y datos" class="relative w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:text-secondary hover:bg-surface-container-low transition-colors" type="button" title="Ajustes, Google Sheets y respaldos">
             <span class="material-symbols-outlined text-[22px]">settings</span>
+            <span id="settingsDot" class="hidden absolute top-2 right-2 w-2 h-2 bg-secondary rounded-full"></span>
           </button>
         </div>
       </div>
@@ -213,43 +208,16 @@
           <div class="absolute -left-12 -bottom-12 w-40 h-40 rounded-full bg-primary/40 blur-xl pointer-events-none"></div>
 
           <div class="relative z-10 flex flex-col space-y-space-md">
-            <!-- Balance Row -->
+            <!-- Número principal: saldo en cuentas (el mismo de la pestaña Cuentas) -->
             <div class="flex flex-col">
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-1.5 text-on-primary-container min-w-0">
-                  <button type="button" data-action="goto" data-view="cuentas" class="text-body-sm truncate flex items-center gap-0.5 hover:underline" title="Lo disponible en débito y efectivo menos la deuda de las tarjetas de crédito (igual que en Cuentas)">Saldo en cuentas <span class="material-symbols-outlined text-[14px]">chevron_right</span></button>
-                  <button aria-label="Mostrar u ocultar balance" id="balanceToggleBtn" class="opacity-80 hover:opacity-100 transition-opacity" type="button">
-                    <span id="eyeIcon" class="material-symbols-outlined text-[16px]">visibility</span>
-                  </button>
-                </div>
-                <span id="balanceBadge" class="hidden inline-flex items-center px-2 py-0.5 rounded-full text-label-md bg-secondary text-on-secondary shadow-sm font-semibold shrink-0"></span>
+              <div class="flex items-center gap-1.5 text-on-primary-container min-w-0">
+                <button type="button" data-action="goto" data-view="cuentas" class="text-body-sm truncate flex items-center gap-0.5 hover:underline">Saldo en cuentas <span class="material-symbols-outlined text-[14px]">chevron_right</span></button>
+                <button aria-label="Mostrar u ocultar saldo" id="balanceToggleBtn" class="opacity-80 hover:opacity-100 transition-opacity" type="button">
+                  <span id="eyeIcon" class="material-symbols-outlined text-[16px]">visibility</span>
+                </button>
               </div>
               <span id="balanceAmount" class="mt-0.5 text-display-lg-mobile font-display-lg-mobile font-bold tracking-tight break-all">$0</span>
-              <span id="balanceMonthText" class="text-body-sm text-on-primary-container"></span>
               <span id="balanceNote" class="hidden text-[11px] text-on-primary-container/80"></span>
-            </div>
-
-            <!-- Income & Expense Split -->
-            <div class="grid grid-cols-2 gap-space-sm pt-space-xs">
-              <div class="bg-primary/50 backdrop-blur-sm rounded-lg p-2.5 flex items-center gap-2 min-w-0">
-                <div class="w-7 h-7 rounded-full bg-secondary-fixed flex items-center justify-center shrink-0">
-                  <span class="material-symbols-outlined text-on-secondary-fixed text-[16px]">arrow_downward</span>
-                </div>
-                <div class="flex flex-col min-w-0">
-                  <span class="text-body-sm text-on-primary-container truncate">Ingresos del mes</span>
-                  <span id="dashIncome" class="text-label-lg text-secondary-fixed font-semibold tracking-tight whitespace-nowrap">+$0</span>
-                </div>
-              </div>
-
-              <div class="bg-primary/50 backdrop-blur-sm rounded-lg p-2.5 flex items-center gap-2 min-w-0">
-                <div class="w-7 h-7 rounded-full bg-error-container flex items-center justify-center shrink-0">
-                  <span class="material-symbols-outlined text-on-error-container text-[16px]">arrow_upward</span>
-                </div>
-                <div class="flex flex-col min-w-0">
-                  <span class="text-body-sm text-on-primary-container truncate">Gastos del mes</span>
-                  <span id="dashExpense" class="text-label-lg text-error-container font-semibold tracking-tight whitespace-nowrap">-$0</span>
-                </div>
-              </div>
             </div>
 
             <!-- Budget Consumption Progress Bar -->
@@ -266,6 +234,27 @@
               </div>
               <p id="budgetRemainingText" class="text-body-sm text-on-primary-container/80 text-right"></p>
             </button>
+
+            <!-- Detalle del mes (plegable) -->
+            <details class="group border-t border-on-primary/10 pt-2">
+              <summary class="list-none cursor-pointer flex items-center justify-between gap-2 text-body-sm text-on-primary-container [&::-webkit-details-marker]:hidden">
+                <span id="balanceMonthText" class="truncate"></span>
+                <span class="flex items-center gap-0.5 shrink-0 font-semibold">Detalle <span class="material-symbols-outlined text-[18px] transition-transform group-open:rotate-180">expand_more</span></span>
+              </summary>
+              <div class="pt-2 space-y-2">
+                <span id="balanceBadge" class="hidden inline-flex items-center px-2 py-0.5 rounded-full text-label-md bg-secondary text-on-secondary shadow-sm font-semibold"></span>
+                <div class="grid grid-cols-2 gap-space-sm">
+                  <div class="bg-primary/50 rounded-lg p-2.5 flex flex-col min-w-0">
+                    <span class="text-body-sm text-on-primary-container truncate">Ingresos del mes</span>
+                    <span id="dashIncome" class="text-label-lg text-secondary-fixed font-semibold tracking-tight whitespace-nowrap">+$0</span>
+                  </div>
+                  <div class="bg-primary/50 rounded-lg p-2.5 flex flex-col min-w-0">
+                    <span class="text-body-sm text-on-primary-container truncate">Gastos del mes</span>
+                    <span id="dashExpense" class="text-label-lg text-error-container font-semibold tracking-tight whitespace-nowrap">-$0</span>
+                  </div>
+                </div>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -590,40 +579,31 @@
       <!-- ============================================== -->
       <section id="view-estadisticas" class="view-panel px-margin space-y-space-md">
 
-        <!-- Mes (el mismo de Inicio) -->
-        <div class="month-picker flex items-center justify-between bg-surface-container-lowest rounded-xl shadow-xs px-1 h-11 mt-space-xs">
-          <button aria-label="Mes anterior" data-action="month-prev" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
-            <span class="material-symbols-outlined text-[22px]">chevron_left</span>
-          </button>
-          <button type="button" data-action="month-today" class="flex items-center gap-1.5 text-label-lg font-bold text-on-surface">
-            <span class="material-symbols-outlined text-[18px] text-secondary">calendar_month</span>
-            <span data-month-label>Mes</span>
-            <span data-month-today class="hidden text-[11px] font-semibold text-secondary">· ir a hoy</span>
-          </button>
-          <button aria-label="Mes siguiente" data-action="month-next" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
-            <span class="material-symbols-outlined text-[22px]">chevron_right</span>
-          </button>
-        </div>
-
-        <!-- Selector de periodo -->
-        <div id="statPeriodPills" class="w-full flex items-center justify-between bg-surface-container-low p-1 rounded-xl shadow-xs">
+        <!-- Periodo y navegación dentro del periodo (‹ Diciembre 2026 ›) -->
+        <div id="statPeriodPills" class="w-full flex items-center justify-between bg-surface-container-low p-1 rounded-xl shadow-xs mt-space-xs">
           <button data-action="stats-period" data-period="semana" class="flex-1 py-1.5 px-space-xs text-center rounded-lg font-label-md text-on-surface-variant hover:text-on-surface transition-all" type="button">Semana</button>
           <button data-action="stats-period" data-period="mes" class="flex-1 py-1.5 px-space-xs text-center rounded-lg font-label-md text-on-surface-variant hover:text-on-surface transition-all" type="button">Mes</button>
           <button data-action="stats-period" data-period="anio" class="flex-1 py-1.5 px-space-xs text-center rounded-lg font-label-md text-on-surface-variant hover:text-on-surface transition-all" type="button">Año</button>
           <button data-action="stats-period" data-period="total" class="flex-1 py-1.5 px-space-xs text-center rounded-lg font-label-md text-on-surface-variant hover:text-on-surface transition-all" type="button">Total</button>
         </div>
-        <p class="text-[11px] text-outline -mt-2 text-center">"Mes" y "Año" usan el mes elegido arriba.</p>
+        <div id="statPeriodNav" class="flex items-center justify-between bg-surface-container-lowest rounded-xl shadow-xs px-1 h-11">
+          <button id="statPrev" aria-label="Periodo anterior" data-action="stats-shift" data-dir="-1" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
+            <span class="material-symbols-outlined text-[22px]">chevron_left</span>
+          </button>
+          <span class="flex items-center gap-1.5 text-label-lg font-bold text-on-surface">
+            <span class="material-symbols-outlined text-[18px] text-secondary">calendar_month</span>
+            <span id="statPeriodLabel">Mes</span>
+          </span>
+          <button id="statNext" aria-label="Periodo siguiente" data-action="stats-shift" data-dir="1" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
+            <span class="material-symbols-outlined text-[22px]">chevron_right</span>
+          </button>
+        </div>
 
         <!-- Metric Overview Card (Hero) -->
         <div class="relative overflow-hidden rounded-xl bg-primary-container text-on-primary p-space-lg shadow-xl">
           <div class="absolute -right-8 -top-8 w-44 h-44 rounded-full bg-secondary opacity-25 blur-2xl pointer-events-none"></div>
           <div class="relative z-10 flex flex-col gap-space-md">
-            <div class="flex items-center justify-between gap-2">
-              <span class="font-label-md text-on-primary-container tracking-wider uppercase">Gasto total</span>
-              <span class="inline-flex items-center gap-1 font-label-md px-2 py-0.5 rounded-full bg-secondary text-on-secondary shadow-sm font-semibold whitespace-nowrap">
-                <span class="material-symbols-outlined text-[14px]">calendar_today</span> <span id="statMonthLabel">Mes actual</span>
-              </span>
-            </div>
+            <span class="font-label-md text-on-primary-container tracking-wider uppercase">Gasto total</span>
 
             <div class="flex items-baseline gap-1">
               <span id="statTotalExpense" class="text-display-lg-mobile font-display-lg-mobile text-on-primary font-bold tracking-tight">$0</span>
@@ -644,12 +624,12 @@
                 </div>
               </div>
 
-              <div class="flex items-center justify-between bg-black/10 rounded-lg p-2.5">
-                <div class="flex items-center gap-2">
+              <div class="flex items-center justify-between gap-2 bg-black/10 rounded-lg p-2.5">
+                <div class="flex items-center gap-2 min-w-0">
                   <span class="material-symbols-outlined text-secondary-fixed-dim text-[18px]">pace</span>
-                  <span class="font-body-sm text-on-primary/90">Ritmo de gasto diario:</span>
+                  <span class="font-body-sm text-on-primary/90 whitespace-nowrap">Promedio por día</span>
                 </div>
-                <span id="statDailyPace" class="font-data-sm text-secondary-fixed font-bold">$0 / día</span>
+                <span id="statDailyPace" class="font-data-sm text-secondary-fixed font-bold whitespace-nowrap">$0</span>
               </div>
             </div>
           </div>
@@ -657,9 +637,14 @@
 
         <!-- Donut por categorías -->
         <div class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-md">
-          <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-[22px]">donut_large</span>
-            <h2 class="font-headline-sm text-on-surface">Distribución por Categorías</h2>
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-secondary text-[22px]">donut_large</span>
+              <h2 id="donutTitle" class="font-headline-sm text-on-surface truncate">En qué se va el dinero</h2>
+            </div>
+            <button id="donutBack" data-action="stats-donut" data-macro="" class="hidden shrink-0 inline-flex items-center gap-0.5 text-label-md font-semibold text-secondary" type="button">
+              <span class="material-symbols-outlined text-[18px]">arrow_back</span>Todas
+            </button>
           </div>
 
           <div class="relative flex items-center justify-center my-space-xs">
@@ -669,6 +654,7 @@
               <span id="donutCenterTotal" class="font-data-sm text-on-surface font-bold">$0</span>
             </div>
           </div>
+          <p id="donutHint" class="text-[11px] text-outline text-center -mt-2">Toca una categoría para ver sus subcategorías.</p>
 
           <div id="donutLegendContainer" class="flex flex-col gap-space-sm pt-space-xs"></div>
         </div>
@@ -688,29 +674,20 @@
           <div id="statMonthlyBars" class="flex items-end gap-1 pt-2"></div>
         </div>
 
-        <!-- Evolución de gastos -->
-        <div class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
+        <!-- Evolución: por categoría o, al elegir una, por concepto -->
+        <div id="statConceptCard" class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <span class="material-symbols-outlined text-secondary text-[22px]">show_chart</span>
-              <h2 class="font-headline-sm text-on-surface">Evolución de gastos</h2>
+              <h2 class="font-headline-sm text-on-surface">Evolución</h2>
             </div>
             <span id="statSpendAvg" class="text-[11px] text-on-surface-variant text-right"></span>
           </div>
-          <div id="statSpendLine"></div>
-        </div>
-
-        <!-- Evolución por concepto -->
-        <div id="statConceptCard" class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
-          <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-[22px]">timeline</span>
-            <h2 class="font-headline-sm text-on-surface">Evolución por concepto</h2>
-          </div>
           <label class="flex flex-col gap-1">
-            <span class="text-[11px] text-on-surface-variant">Categoría</span>
+            <span class="text-[11px] text-on-surface-variant">Ver</span>
             <select id="statConceptMacro" class="w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 text-body-sm text-on-surface"></select>
           </label>
-          <div>
+          <div id="statConceptPicker">
             <span class="text-[11px] text-on-surface-variant block mb-1">Conceptos</span>
             <details id="statConceptDetails" class="group rounded-lg border border-outline-variant bg-surface">
               <summary class="flex items-center justify-between gap-2 px-3 py-2 cursor-pointer list-none text-body-sm text-on-surface [&::-webkit-details-marker]:hidden">
@@ -724,17 +701,6 @@
             </details>
           </div>
           <div id="statConceptLine"></div>
-        </div>
-
-        <!-- Presupuesto vs. gastado por concepto -->
-        <div class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
-          <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-[22px]">fact_check</span>
-            <h2 class="font-headline-sm text-on-surface">Presupuesto vs. gastado</h2>
-          </div>
-          <p class="text-[11px] text-on-surface-variant -mt-1"><span id="statBudgetPeriod"></span>. Conceptos con límite, los más cerca del tope primero.</p>
-          <p id="statBudgetSummary" class="text-[12px]"></p>
-          <div id="statBudgetVsSpent" class="flex flex-col gap-3"></div>
         </div>
 
         <!-- Top conceptos -->
@@ -792,7 +758,7 @@
         </div>
         <label class="sr-only" for="movConcept">Concepto</label>
         <select id="movConcept" class="w-full h-9 px-2 rounded-lg bg-surface-container-low text-on-surface text-label-md border border-slate-200 outline-none focus:ring-2 focus:ring-secondary"></select>
-        <p class="text-[11px] text-outline">Elige el mes arriba (toca su nombre para volver al actual). Toca un movimiento para editarlo.</p>
+        <p class="text-[11px] text-outline">Toca un movimiento para editarlo.</p>
 
         <!-- Resumen de lo filtrado -->
         <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface-container-lowest shadow-xs text-label-md">
@@ -814,7 +780,7 @@
           <div class="absolute -right-8 -top-8 w-40 h-40 bg-secondary-container/10 rounded-full blur-2xl pointer-events-none"></div>
           <div class="relative z-10 flex flex-col space-y-space-sm">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-label-md tracking-wider uppercase opacity-90 font-medium">Patrimonio en cuentas</span>
+              <span class="text-label-md tracking-wider uppercase opacity-90 font-medium">Saldo en cuentas</span>
               <span class="text-label-md font-semibold px-2.5 py-1 rounded-full bg-surface-container-lowest/15 whitespace-nowrap">CAD</span>
             </div>
             <span id="accNeto" class="text-display-lg-mobile font-bold tracking-tight">CA$0.00</span>
@@ -835,6 +801,13 @@
         </div>
 
         <div id="accNote" class="hidden p-3 rounded-xl bg-surface-container text-[12px] text-on-surface-variant space-y-1"></div>
+        <details class="group bg-surface-container-lowest rounded-xl shadow-xs">
+          <summary class="flex items-center justify-between gap-2 p-3 cursor-pointer list-none text-label-lg font-semibold text-on-surface [&::-webkit-details-marker]:hidden">
+            <span class="flex items-center gap-1.5"><span class="material-symbols-outlined text-[18px] text-secondary">help</span>¿Por qué no es igual a ingresos − gastos?</span>
+            <span class="material-symbols-outlined text-[20px] text-outline transition-transform group-open:rotate-180">expand_more</span>
+          </summary>
+          <div id="accReconcileRows" class="px-3 pb-3 space-y-2 text-[12px]"></div>
+        </details>
         <div id="accountsList" class="space-y-space-md"></div>
       </section>
 
@@ -881,25 +854,18 @@
         </div>
 
         <div class="flex items-center justify-between">
-          <h2 class="text-headline-sm text-on-surface">Categorías y límites</h2>
+          <h2 class="text-headline-sm text-on-surface">Límites por categoría</h2>
           <button type="button" data-action="reset-budgets" class="text-label-md text-secondary font-semibold hover:underline">Restablecer</button>
         </div>
 
-        <!-- Buscador del catálogo y nuevo concepto -->
-        <div class="flex items-center gap-space-sm">
-          <div class="flex-1 relative flex items-center bg-surface-container-lowest rounded-xl shadow-xs px-3 h-11 min-w-0">
-            <span class="material-symbols-outlined text-outline text-[20px] shrink-0">search</span>
-            <input id="categorySearch" aria-label="Buscar categoría o concepto" class="w-full min-w-0 bg-transparent border-0 outline-none text-body-md text-on-surface placeholder:text-outline ml-2" placeholder="Buscar concepto…" type="search"/>
-            <button id="clearSearch" aria-label="Limpiar búsqueda" class="text-outline hover:text-on-surface p-1 rounded-full hidden" type="button">
-              <span class="material-symbols-outlined text-[18px]">close</span>
-            </button>
-          </div>
-          <button id="btnNewCategory" class="h-11 px-3 bg-primary hover:bg-primary-container active:scale-95 text-on-primary rounded-xl flex items-center gap-1 shadow-xs transition-all shrink-0" type="button" title="Agregar un concepto de gasto">
-            <span class="material-symbols-outlined text-[20px]">add</span>
-            <span class="text-label-md whitespace-nowrap">Concepto</span>
+        <div class="flex items-center bg-surface-container-lowest rounded-xl shadow-xs px-3 h-11 min-w-0">
+          <span class="material-symbols-outlined text-outline text-[20px] shrink-0">search</span>
+          <input id="categorySearch" aria-label="Buscar categoría o concepto" class="w-full min-w-0 bg-transparent border-0 outline-none text-body-md text-on-surface placeholder:text-outline ml-2" placeholder="Buscar concepto…" type="search"/>
+          <button id="clearSearch" aria-label="Limpiar búsqueda" class="text-outline hover:text-on-surface p-1 rounded-full hidden" type="button">
+            <span class="material-symbols-outlined text-[18px]">close</span>
           </button>
         </div>
-        <p class="text-[11px] text-outline -mt-2">Abre una categoría y escribe el límite mensual de cada concepto (se guarda al salir del campo; vacío = sin límite). El límite de la categoría es la suma de sus conceptos; si ninguno tiene, se usa el límite general. Toca un concepto para registrarlo. <span id="budgetCurrencyNote"></span></p>
+        <p class="text-[11px] text-outline -mt-2">Abre una categoría para poner límite a sus conceptos. Montos en CAD.</p>
 
         <div id="budgetList" class="space-y-space-sm pb-6"></div>
       </section>
@@ -952,6 +918,29 @@
       </div>
     </div>
 
+    <!-- Categorías y conceptos de gastos (desde Ajustes) -->
+    <div id="catalogModal" class="modal-overlay fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="catalogTitle">
+      <div class="w-full max-w-md bg-surface-container-lowest rounded-2xl p-space-lg shadow-2xl space-y-space-md border border-slate-200 max-h-[90vh] flex flex-col">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
+          <div class="flex items-center gap-2 text-secondary">
+            <span class="material-symbols-outlined text-[24px]">category</span>
+            <h3 id="catalogTitle" class="font-headline-sm text-on-surface">Categorías de gastos</h3>
+          </div>
+          <button data-action="close-modal" data-modal="catalogModal" aria-label="Cerrar" class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-container-low text-on-surface-variant" type="button">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <p id="catalogHint" class="flex-1 text-[12px] text-on-surface-variant"></p>
+          <button id="btnNewCategory" class="h-10 px-3 bg-primary hover:bg-tertiary text-on-primary rounded-xl flex items-center gap-1 shadow-xs shrink-0" type="button">
+            <span class="material-symbols-outlined text-[20px]">add</span>
+            <span class="text-label-md whitespace-nowrap">Agregar</span>
+          </button>
+        </div>
+        <div id="catalogList" class="space-y-2 overflow-y-auto -mx-1 px-1"></div>
+      </div>
+    </div>
+
     <!-- Nuevo concepto de gasto -->
     <div id="categoryModal" class="modal-overlay fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="categoryModalTitle">
       <div class="w-full max-w-sm bg-surface-container-lowest rounded-2xl p-space-lg shadow-2xl space-y-space-md border border-slate-200">
@@ -969,6 +958,10 @@
             <label class="text-label-md font-semibold text-on-surface block" for="newCatMacro">Macro-categoría</label>
             <select id="newCatMacro" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200 outline-none focus:ring-2 focus:ring-secondary"></select>
           </div>
+          <div id="newCatMacroNameBox" class="space-y-1 hidden">
+            <label class="text-label-md font-semibold text-on-surface block" for="newCatMacroName">Nombre de la macro-categoría nueva</label>
+            <input id="newCatMacroName" maxlength="60" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200 outline-none focus:ring-2 focus:ring-secondary" placeholder="Ej. Mascotas" type="text"/>
+          </div>
           <div class="space-y-1">
             <label class="text-label-md font-semibold text-on-surface block" for="newCatSub">Subcategoría</label>
             <input id="newCatSub" list="newCatSubList" maxlength="60" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200 outline-none focus:ring-2 focus:ring-secondary" placeholder="Existente o nueva (ej. Mascotas)" type="text"/>
@@ -978,12 +971,37 @@
             <label class="text-label-md font-semibold text-on-surface block" for="newCatConcept">Concepto</label>
             <input id="newCatConcept" maxlength="80" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200 outline-none focus:ring-2 focus:ring-secondary" placeholder="Ej. Comida para perro" type="text"/>
           </div>
-          <p class="text-[11px] text-on-surface-variant">Se guarda en la app. Si sincronizas con Sheets, el registro llegará con esta subcategoría y concepto.</p>
+          <p class="text-[11px] text-on-surface-variant">Se guarda en la app y, con Google Sheets conectado, también en la pestaña BDGastos.</p>
         </div>
         <button id="saveCategoryBtn" class="w-full h-11 bg-primary hover:bg-tertiary text-on-primary rounded-xl font-label-lg font-semibold shadow-xs transition-colors flex items-center justify-center gap-1.5" type="button">
           <span class="material-symbols-outlined text-[18px]">save</span>
           Guardar concepto
         </button>
+      </div>
+    </div>
+
+    <!-- Editar el catálogo: renombrar o eliminar moviendo los gastos -->
+    <div id="catalogEditModal" class="modal-overlay fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="catEditTitle">
+      <div class="w-full max-w-sm bg-surface-container-lowest rounded-2xl p-space-lg shadow-2xl space-y-space-md border border-slate-200">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div class="flex items-center gap-2 text-secondary">
+            <span class="material-symbols-outlined text-[24px]">edit_note</span>
+            <h3 id="catEditTitle" class="font-headline-sm text-on-surface">Editar catálogo</h3>
+          </div>
+          <button data-action="close-modal" data-modal="catalogEditModal" aria-label="Cerrar" class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-container-low text-on-surface-variant" type="button">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <p id="catEditText" class="text-[12px] text-on-surface-variant"></p>
+        <label id="catEditNameBox" class="block space-y-1">
+          <span class="text-label-md font-semibold text-on-surface">Nombre nuevo</span>
+          <input id="catEditName" maxlength="80" type="text" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200 outline-none focus:ring-2 focus:ring-secondary"/>
+        </label>
+        <label id="catEditTargetBox" class="block space-y-1 hidden">
+          <span class="text-label-md font-semibold text-on-surface">Mover los gastos a</span>
+          <select id="catEditTarget" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200"></select>
+        </label>
+        <button type="button" data-action="cat-edit-save" class="w-full h-11 rounded-xl bg-primary text-on-primary font-label-lg font-bold"><span id="catEditSaveText">Guardar</span></button>
       </div>
     </div>
 
@@ -1038,7 +1056,7 @@
             <span class="material-symbols-outlined text-[20px]">close</span>
           </button>
         </div>
-        <p class="text-[12px] text-on-surface-variant">⚡ <b>Automático</b>: se registra solo el día indicado. 🔔 <b>Proponer</b>: aparece en Inicio para que lo confirmes, lo revises u omitas. Cambiar el monto aplica a los próximos meses.</p>
+        <p class="text-[12px] text-on-surface-variant">⚡ <b>Automático</b>: se registra solo. 🔔 <b>Proponer</b>: te lo pregunta en Inicio.</p>
         <div id="recurringList" class="space-y-2"></div>
       </div>
     </div>
@@ -1086,7 +1104,14 @@
 
         <hr class="border-slate-200"/>
 
-        <!-- Recurrentes -->
+        <!-- Avisos de sincronización y del script (fuera de la campana) -->
+        <div id="settingsNotices" class="hidden space-y-2"></div>
+
+        <!-- Categorías y recurrentes -->
+        <button type="button" data-action="open-catalog" class="w-full h-10 bg-surface-container text-on-surface hover:bg-surface-container-high rounded-xl font-label-md font-semibold transition-colors flex items-center justify-center gap-1.5">
+          <span class="material-symbols-outlined text-[18px] text-secondary">category</span>
+          Categorías y conceptos de gastos
+        </button>
         <button type="button" data-action="open-recurring" class="w-full h-10 bg-surface-container text-on-surface hover:bg-surface-container-high rounded-xl font-label-md font-semibold transition-colors flex items-center justify-center gap-1.5">
           <span class="material-symbols-outlined text-[18px] text-secondary">event_repeat</span>
           Movimientos recurrentes

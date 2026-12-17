@@ -205,8 +205,17 @@ function cadRate() {
   return CONVERTER_STATE.rateCadToCop > 0 ? CONVERTER_STATE.rateCadToCop : 1;
 }
 
+// Toda la app se muestra en CAD. COP queda como opción al registrar y en el conversor.
 function displayCurrency() {
-  return state.data.displayCurrency === 'COP' ? 'COP' : 'CAD';
+  return 'CAD';
+}
+
+// Los límites guardados en COP (versiones anteriores) pasan a CAD una sola vez, con una tasa
+// real del día, para que no cambien cada día con la tasa
+function ensureCadBudgets() {
+  if (state.data.presupuestoMoneda === 'CAD' || !CONVERTER_STATE.lastUpdated) return;
+  state.ensureBudgetCurrency('CAD');
+  state.markBudgetsDirty();
 }
 
 // Valor del movimiento expresado en COP para sumar. Si se muestran totales en CAD, los
@@ -426,7 +435,7 @@ function getCategorias() {
     });
   });
   Object.entries(state.data.customCategorias || {}).forEach(([macro, subs]) => {
-    if (!merged[macro]) return;
+    if (!merged[macro]) merged[macro] = { ...macroConf(macro), subcategorias: {} }; // macro-categoría nueva creada en la app
     Object.entries(subs).forEach(([sub, list]) => {
       const target = merged[macro].subcategorias[sub] || (merged[macro].subcategorias[sub] = []);
       list.forEach(c => { if (!target.includes(c)) target.push(c); });
@@ -444,8 +453,15 @@ function periodRange(period, monthKey) {
   const today = localISODate();
 
   if (period === 'semana') {
-    const start = addDays(today, -6);
-    return { start, end: addDays(today, 1), prevStart: addDays(start, -7), prevEnd: start, days: 7, label: 'Últimos 7 días', prevLabel: 'los 7 días anteriores' };
+    const back = 7 * (ui.statsWeek || 0);
+    const start = addDays(today, -6 - back);
+    const end = addDays(today, 1 - back);
+    const fmt = f => new Date(f + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }).replace('.', '');
+    return {
+      start, end, prevStart: addDays(start, -7), prevEnd: start, days: 7,
+      label: back ? `${fmt(start)} – ${fmt(addDays(end, -1))}` : 'Últimos 7 días',
+      prevLabel: 'la semana anterior', isLatest: !back
+    };
   }
 
   if (period === 'anio') {
@@ -457,13 +473,13 @@ function periodRange(period, monthKey) {
     const fullDays = daysBetween(start, end);
     const days = isCurrent ? daysBetween(start, today) + 1 : (start > today ? 0 : fullDays);
     const prevEnd = isCurrent ? addDays(prevStart, days) : start;
-    return { start, end, prevStart, prevEnd, days, label: `Año ${y}`, prevLabel: isCurrent ? `el mismo periodo de ${y - 1}` : `${y - 1}` };
+    return { start, end, prevStart, prevEnd, days, label: `Año ${y}`, prevLabel: isCurrent ? `${y - 1} a la misma fecha` : `${y - 1}`, isLatest: isCurrent };
   }
 
   if (period === 'total') {
     const fechas = [...state.data.gastos, ...state.data.ingresos].map(m => m.fecha).filter(isIsoDate).sort();
     const first = fechas[0] || today;
-    return { start: null, end: null, days: Math.max(1, daysBetween(first, today) + 1), label: 'Todo el historial' };
+    return { start: null, end: null, days: Math.max(1, daysBetween(first, today) + 1), label: 'Todo el historial', isLatest: true };
   }
 
   // Mes
@@ -476,8 +492,8 @@ function periodRange(period, monthKey) {
   const prevEnd = isCurrent ? (addDays(prevStart, days) < start ? addDays(prevStart, days) : start) : start;
   return {
     start, end, prevStart, prevEnd, days,
-    label: monthLabel(monthKey, true),
-    prevLabel: isCurrent ? 'el mismo periodo del mes pasado' : monthLabel(shiftMonth(monthKey, -1)).toLowerCase()
+    label: monthLabel(monthKey, true), isLatest: isCurrent,
+    prevLabel: (isCurrent ? 'los mismos días de ' : '') + monthLabel(shiftMonth(monthKey, -1)).toLowerCase()
   };
 }
 
@@ -525,7 +541,7 @@ class AppState {
     if (![0, 1, 2].includes(d.sheetsProtocol)) d.sheetsProtocol = 0;
     if (!Array.isArray(d.pendingDeletes)) d.pendingDeletes = [];
     if (typeof d.lastPull !== 'number') d.lastPull = 0;
-    if (!['COP', 'CAD'].includes(d.displayCurrency)) d.displayCurrency = 'CAD';
+    d.displayCurrency = 'CAD';
     if (!['COP', 'CAD'].includes(d.registroMoneda)) d.registroMoneda = 'CAD';
     if (!['COP', 'CAD'].includes(d.presupuestoMoneda)) d.presupuestoMoneda = 'COP';
     if (typeof d.sheetsVersion !== 'number') d.sheetsVersion = 0;
@@ -543,6 +559,11 @@ class AppState {
     // Script v9: presupuesto por concepto ({ clave: límite } en presupuestoMoneda; clave = budgetKey)
     if (!d.presupuestosConcepto || typeof d.presupuestosConcepto !== 'object') d.presupuestosConcepto = {};
     if (typeof d.presupuestosConceptoEnHoja !== 'boolean') d.presupuestosConceptoEnHoja = false;
+    // Script v10: cambios del catálogo de gastos aún sin enviar, en orden ({ action, body })
+    if (!Array.isArray(d.pendingCatalogOps)) d.pendingCatalogOps = [];
+    // Marcas que quedaron de ediciones hechas sin una hoja que las reciba
+    if (!this.supportsConfig()) d.presupuestosPendientes = 0;
+    if (!this.supportsAccounts()) d.cuentasPendientes = 0;
   }
 
   // ---------- Cuentas (v8) ----------
@@ -561,7 +582,9 @@ class AppState {
   }
 
   markAccountsDirty() {
-    this.data.cuentasPendientes = this.editStamp();
+    // Sin un script v8 no hay a dónde enviarlas: no se deja marca, para que al conectar
+    // la hoja (si ya tiene cuentas de otro dispositivo) no quede pisada por este
+    this.data.cuentasPendientes = this.supportsAccounts() ? this.editStamp() : 0;
     this.save();
     this.pushConfigSoon();
   }
@@ -608,9 +631,51 @@ class AppState {
     return { disponible: r(disponible), deuda: r(deuda), neto: r(disponible - deuda) };
   }
 
-  // Gastos e ingresos sin cuenta (registrados antes de las cuentas): no cuentan en los saldos
-  movementsWithoutAccount() {
-    return this.data.gastos.filter(g => !g.cuenta).length + this.data.ingresos.filter(i => !i.cuenta).length;
+  // Cuadre: de "ingresos − gastos" (todo el historial, en CAD) al saldo neto de las cuentas.
+  // Cada movimiento queda en una sola fila: contado en una cuenta activa, sin cuenta, en una
+  // cuenta inactiva o que no existe, o anterior a la fecha del saldo inicial de su cuenta.
+  accountsReconcile() {
+    const r = n => Math.round(n * 100) / 100;
+    const rows = { total: 0, sinCuenta: 0, otraCuenta: 0, antes: 0, saldos: 0, ajustes: 0, transf: 0 };
+    const counts = { sinCuenta: 0, otraCuenta: 0, antes: 0, ajustes: 0, transf: 0 };
+    const where = (nombre, fecha) => {
+      if (!normalizeText(nombre).trim()) return 'sinCuenta';
+      const acc = this.account(nombre);
+      if (!acc || acc.activa === false) return 'otraCuenta';
+      if (isIsoDate(acc.fecha) && String(fecha || '') < acc.fecha) return 'antes';
+      return 'ok';
+    };
+    const mov = (item, sign) => {
+      const v = sign * itemCAD(item);
+      rows.total += v;
+      const w = where(item.cuenta, item.fecha);
+      if (w !== 'ok') { rows[w] -= v; counts[w] += 1; }
+    };
+    this.data.gastos.forEach(g => mov(g, -1));
+    this.data.ingresos.forEach(i => mov(i, 1));
+    this.accounts().forEach(a => { rows.saldos += (a.tipo === 'credito' ? -1 : 1) * Number(a.saldo || 0); });
+    // Transferencias: entre dos cuentas contadas se compensan; los ajustes y las que tocan una
+    // cuenta fuera del cálculo sí cambian el total
+    this.data.transferencias.forEach(t => {
+      const v = itemCAD(t);
+      const net = (where(t.cuentaDestino, t.fecha) === 'ok' ? v : 0) - (where(t.cuentaOrigen, t.fecha) === 'ok' ? v : 0);
+      if (Math.abs(net) < 0.005) return;
+      const k = t.cuentaOrigen === AJUSTE_SALDO || t.cuentaDestino === AJUSTE_SALDO ? 'ajustes' : 'transf';
+      rows[k] += net;
+      counts[k] += 1;
+    });
+    Object.keys(rows).forEach(k => { rows[k] = r(rows[k]); });
+    return { rows, counts, neto: this.accountsTotals().neto };
+  }
+
+  // Movimientos que no entran en ningún saldo: sin cuenta, o con una cuenta inactiva o que ya no existe
+  movementsOutsideAccounts() {
+    const c = { sinCuenta: 0, otraCuenta: 0 };
+    [...this.data.gastos, ...this.data.ingresos].forEach(m => {
+      if (!normalizeText(m.cuenta).trim()) c.sinCuenta += 1;
+      else { const a = this.account(m.cuenta); if (!a || a.activa === false) c.otraCuenta += 1; }
+    });
+    return c;
   }
 
   // Saldo en CAD: lo disponible en débito/efectivo, lo que se debe en crédito
@@ -733,6 +798,22 @@ class AppState {
     return { spent, fuera };
   }
 
+  // v10: el catálogo de gastos se edita desde la app (sin Sheets, se edita solo en este dispositivo)
+  supportsCatalogEdit() {
+    return this.isFullSync() && this.data.sheetsVersion >= 10;
+  }
+
+  canEditCatalog() {
+    return !this.data.googleScriptUrl || this.supportsCatalogEdit();
+  }
+
+  queueCatalogOp(action, body) {
+    if (!this.supportsCatalogEdit()) return;
+    this.data.pendingCatalogOps.push({ action, body });
+    this.save();
+    this.pushConfigSoon();
+  }
+
   supportsConceptBudgets() {
     return this.isFullSync() && this.data.sheetsVersion >= 9;
   }
@@ -768,7 +849,9 @@ class AppState {
   }
 
   markBudgetsDirty() {
-    this.data.presupuestosPendientes = this.editStamp();
+    // Igual que las cuentas: solo hay cambio pendiente si hay un script v7+ que lo reciba.
+    // Si al conectar la hoja está vacía, se suben los de la app (mergeConfig).
+    this.data.presupuestosPendientes = this.supportsConfig() ? this.editStamp() : 0;
     this.save();
     this.pushConfigSoon();
   }
@@ -789,7 +872,8 @@ class AppState {
 
   configPendingCount() {
     if (!this.supportsConfig()) return 0;
-    return (this.data.presupuestosPendientes ? 1 : 0)
+    return this.data.pendingCatalogOps.length
+      + (this.data.presupuestosPendientes ? 1 : 0)
       + (this.supportsAccounts() && this.data.cuentasPendientes ? 1 : 0)
       + this.data.recurrentes.filter(t => t.synced === false).length
       + this.data.pendingRecDeletes.length;
@@ -849,7 +933,7 @@ class AppState {
   pushConfigSoon() {
     if (!this.supportsConfig() || !navigator.onLine) return;
     clearTimeout(this._configTimer);
-    this._configTimer = setTimeout(() => this.pushConfig().then(() => renderNotifications()), 300);
+    this._configTimer = setTimeout(() => this.pushConfig().then(() => { renderNotifications(); renderSettingsNotices(); }), 300);
   }
 
   // Envía borrados, presupuestos y recurrentes pendientes (uno a la vez, en orden)
@@ -860,6 +944,16 @@ class AppState {
 
   async pushConfigNow() {
     if (!this.supportsConfig()) return;
+    // Primero el catálogo: presupuestos y recurrentes ya usan los nombres nuevos
+    while (this.data.pendingCatalogOps.length && this.supportsCatalogEdit()) {
+      const op = this.data.pendingCatalogOps[0];
+      const r = await this.callSheets({ action: op.action, ...op.body });
+      if (r.network) return;
+      this.data.pendingCatalogOps.shift();
+      this.save();
+      // Rechazado por la hoja: se descarta (al sincronizar vuelve el catálogo de la hoja)
+      if (!r.ok) showToast(`La hoja no aplicó el cambio del catálogo: ${r.error || 'error desconocido'}`, 'error');
+    }
     const ids = [...this.data.pendingRecDeletes];
     if (ids.length) {
       const r = await this.callSheets({ action: 'deleteRecurring', ids });
@@ -1047,6 +1141,7 @@ class AppState {
     item.fecha = isIsoDate(item.fecha) ? item.fecha : localISODate();
     item.createdAt = Date.now();
     item.synced = false; // pendiente hasta que llegue a Google Sheets
+    item.editado = this.editStamp();
     this.list(type).unshift(item);
     this.save();
 
@@ -1060,6 +1155,7 @@ class AppState {
     const item = this.find(type, id);
     if (!item) return null;
     Object.assign(item, changes);
+    item.editado = this.editStamp(); // si había un envío en curso, esta versión sigue pendiente
     // Con el script v2 la edición también se envía a Sheets
     if (this.isFullSync()) item.synced = false;
     this.save();
@@ -1078,6 +1174,7 @@ class AppState {
   clearAllMovements() {
     this.data.gastos = [];
     this.data.ingresos = [];
+    this.data.transferencias = [];
     this.data.pendingDeletes = [];
     this.save();
   }
@@ -1100,8 +1197,20 @@ class AppState {
     return this.getPending().length + (this.isFullSync() ? this.data.pendingDeletes.length : 0) + this.configPendingCount();
   }
 
-  async syncItem(type, item) {
+  // Los envíos van de uno en uno y en orden: así una edición nunca llega a la hoja antes que
+  // la versión anterior del mismo registro
+  syncItem(type, item) {
+    this._syncQueue = (this._syncQueue || Promise.resolve()).then(() => this.syncItemNow(type, item));
+    return this._syncQueue;
+  }
+
+  async syncItemNow(type, item) {
     if (type === 'transferencia' && !this.supportsAccounts()) return false;
+    // Borrado mientras esperaba su turno: no se vuelve a crear en la hoja
+    if (this.find(type, item.id) !== item) return false;
+    // Ya lo envió una llamada anterior de la cola (con su versión más reciente)
+    if (item.synced === true) return true;
+    const stamp = item.editado;
     let ok;
     if (this.isFullSync()) {
       const r = await this.callSheets({ action: 'upsert', ...this.payload(type, item) });
@@ -1115,9 +1224,12 @@ class AppState {
       ok = await this.legacyPost(this.payload(type, item));
     }
     if (ok) {
-      item.synced = true;
-      delete item.syncError;
       if (this.isFullSync()) item.remote = true;
+      // Si se editó mientras se enviaba, la versión nueva sigue pendiente
+      if (item.editado === stamp) {
+        item.synced = true;
+        delete item.syncError;
+      }
       this.save();
     }
     return ok;
@@ -1152,7 +1264,8 @@ class AppState {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         // fx: tasa CAD→COP de hoy; el script v4 la usa para guardar la hoja en CAD
-        body: JSON.stringify({ ...body, fx: Math.round(cadRate() * 100) / 100, ...(this.data.sheetsToken ? { token: this.data.sheetsToken } : {}) })
+        // Solo con una tasa real (no la aproximada de partida): el script la guarda y la usa para migrar
+        body: JSON.stringify({ ...body, ...(CONVERTER_STATE.lastUpdated ? { fx: Math.round(cadRate() * 100) / 100 } : {}), ...(this.data.sheetsToken ? { token: this.data.sheetsToken } : {}) })
       });
       const data = await res.json();
       if (!data || data.ok !== true) console.warn('Google Sheets respondió con error:', data);
@@ -1278,7 +1391,8 @@ class AppState {
         }
 
         // Script v6: catálogo de la hoja (BDGastos / BDIngresos)
-        if (remote.catalog && (remote.catalog.gasto || remote.catalog.ingreso)) {
+        // (si hay cambios del catálogo sin enviar, se conserva el de la app hasta enviarlos)
+        if (remote.catalog && (remote.catalog.gasto || remote.catalog.ingreso) && !this.data.pendingCatalogOps.length) {
           const prevCatalog = JSON.stringify(this.data.catalogoSheets && [this.data.catalogoSheets.gasto, this.data.catalogoSheets.ingreso]);
           this.data.catalogoSheets = { gasto: remote.catalog.gasto || null, ingreso: remote.catalog.ingreso || null, actualizado: Date.now() };
           // El formulario de registro no se redibuja con renderAll(): se actualiza si cambió el catálogo
@@ -1315,6 +1429,9 @@ class AppState {
           this.data[key] = [...pending, ...fromSheet];
         });
 
+        // Renombres del catálogo aún sin enviar: los gastos traídos de la hoja conservan el nombre nuevo
+        this.data.pendingCatalogOps.forEach(o => { if (o.action === 'renameCatalog') renameGastosPath(o.body.from, o.body.to); });
+
         // Script v7: presupuestos y recurrentes compartidos (después de los movimientos, para
         // que los recurrentes ya registrados en otro dispositivo no se vuelvan a crear)
         let configChanged = false;
@@ -1330,6 +1447,7 @@ class AppState {
 
         this.data.lastPull = Date.now();
         this.save();
+        ensureCadBudgets(); // si la hoja tenía los límites en COP, quedan en CAD (y se envían)
         if (configChanged) processRecurring();
         renderAll();
 
@@ -1394,12 +1512,16 @@ const state = new AppState();
 const ui = {
   viewMonth: currentMonthKey(),
   statsPeriod: 'mes',
+  statsWeek: 0,        // semanas hacia atrás en Estadísticas → Semana
+  statsDonutMacro: '', // macro-categoría abierta en el donut ('' = todas)
   openAcc: new Set(),
   categorySearch: '',
   converterOpen: false,
   taxOpen: false,
   mov: { q: '', type: 'all', cat: 'all', concept: 'all', period: 'mes' }, // filtros de la pestaña Movimientos
-  openAccount: null // cuenta desplegada en la pestaña Cuentas
+  openAccount: null, // cuenta desplegada en la pestaña Cuentas
+  catalogOpen: new Set(), // macro-categorías desplegadas en Ajustes → Categorías
+  catEditing: null   // { mode: 'rename' | 'move', path } en el modal de edición del catálogo
 };
 
 // Estado del formulario de registro
@@ -1608,6 +1730,12 @@ function initActions() {
         break;
       case 'stats-period':
         ui.statsPeriod = d.period;
+        ui.statsWeek = 0;
+        renderStatisticsView();
+        break;
+      case 'stats-shift': shiftStatsPeriod(Number(d.dir)); break;
+      case 'stats-donut':
+        ui.statsDonutMacro = d.macro || '';
         renderStatisticsView();
         break;
       case 'toggle-acc':
@@ -1616,6 +1744,19 @@ function initActions() {
         renderBudgetsView();
         break;
       case 'remove-concept': removeCustomConcept(d.macro, d.sub, d.concepto); break;
+      case 'open-catalog':
+        closeModal('sheetsConfigModal');
+        renderCatalogModal();
+        openModal('catalogModal');
+        break;
+      case 'toggle-catalog-macro':
+        if (ui.catalogOpen.has(d.macro)) ui.catalogOpen.delete(d.macro);
+        else ui.catalogOpen.add(d.macro);
+        renderCatalogModal();
+        break;
+      case 'cat-rename': openCatalogEdit('rename', pathFromDataset(d)); break;
+      case 'cat-delete': startCatalogDelete(pathFromDataset(d)); break;
+      case 'cat-edit-save': saveCatalogEdit(); break;
       case 'use-concept': useConcept(d.macro, d.sub, d.concepto); break;
       case 'reset-budgets': resetBudgets(); break;
       case 'set-form-currency': setFormCurrency(d.currency); break;
@@ -1629,12 +1770,6 @@ function initActions() {
       case 'open-transfer': openTransferModal(d.account); break;
       case 'save-transfer': saveTransfer(); break;
       case 'delete-transfer': deleteItem('transferencia', d.id); break;
-      case 'toggle-display-currency':
-        state.data.displayCurrency = displayCurrency() === 'CAD' ? 'COP' : 'CAD';
-        state.save();
-        renderAll();
-        showToast(`Mostrando montos en ${displayCurrency()}`, 'info');
-        break;
       case 'open-recurring':
         closeModal('sheetsConfigModal');
         renderRecurringModal();
@@ -1747,11 +1882,12 @@ function updateBalance() {
     balEl.textContent = formatCurrency(state.accountsTotals().neto, 'CAD');
     if (eye) eye.textContent = 'visibility';
   }
-  const sinCuenta = state.movementsWithoutAccount();
+  const out = state.movementsOutsideAccounts();
+  const nOut = out.sinCuenta + out.otraCuenta;
   const note = document.getElementById('balanceNote');
   if (note) {
-    note.textContent = sinCuenta > 0 ? `${sinCuenta} movimiento${sinCuenta === 1 ? '' : 's'} sin cuenta no se incluye${sinCuenta === 1 ? '' : 'n'}` : '';
-    note.classList.toggle('hidden', sinCuenta === 0);
+    note.textContent = nOut > 0 ? `${nOut} movimiento${nOut === 1 ? '' : 's'} sin una cuenta activa no se incluye${nOut === 1 ? '' : 'n'}` : '';
+    note.classList.toggle('hidden', nOut === 0);
   }
 }
 
@@ -1770,9 +1906,10 @@ function renderAll() {
   renderStatisticsView();
   renderNotifications();
   renderSettingsStatus();
+  renderSettingsNotices();
   renderRecurringCard();
   if (document.getElementById('recurringModal')?.classList.contains('open')) renderRecurringModal();
-  renderCurrencyLabels();
+  if (document.getElementById('catalogModal')?.classList.contains('open')) renderCatalogModal();
   renderConverterToggle();
 }
 
@@ -1783,15 +1920,6 @@ function renderConverterToggle() {
   document.getElementById('taxBody')?.classList.toggle('hidden', !ui.taxOpen);
   document.getElementById('taxChevron')?.classList.toggle('rotate-180', ui.taxOpen);
   document.getElementById('taxToggleBtn')?.setAttribute('aria-expanded', ui.taxOpen);
-}
-
-function renderCurrencyLabels() {
-  const cur = displayCurrency();
-  setText('displayCurrencyLabel', cur);
-  setText('statCurrencyLabel', cur);
-  setText('budgetCurrencyNote', cur === 'CAD'
-    ? 'Montos en CAD. Los gastos hechos en COP se convierten con la tasa de hoy.'
-    : 'Montos en COP. Los gastos hechos en CAD se muestran con la tasa del día en que se registraron.');
 }
 
 function setText(id, text) {
@@ -2160,7 +2288,7 @@ function deleteItem(type, id) {
   let extra = '';
   if (state.isFullSync() && item.remote) extra = '\n\nTambién se borrará de Google Sheets.';
   else if (item.synced === true && state.data.googleScriptUrl) extra = '\n\nSolo se elimina en la app: en Google Sheets debes borrarlo a mano (actualiza el Apps Script para que se borre solo).';
-  const what = type === 'transferencia' ? `esta transferencia de ${formatCurrency(itemCAD(item), 'CAD')}` : `este registro de ${state.formatMoney(item.valor)}`;
+  const what = type === 'transferencia' ? `esta transferencia de ${formatCurrency(itemCAD(item), 'CAD')}` : `este registro de ${state.formatMoney(itemCOP(item))}`;
   if (!confirm(`¿Deseas eliminar ${what}?${extra}`)) return;
 
   state.deleteMovement(type, id);
@@ -2244,7 +2372,7 @@ function accountRowsHtml(acc) {
             <input type="date" data-account-fecha="${escapeHtml(acc.nombre)}" value="${isIsoDate(acc.fecha) ? acc.fecha : localISODate()}" class="flex-1 min-w-0 h-9 px-2 rounded-lg bg-surface-container-lowest border border-slate-200 text-body-sm" aria-label="Fecha del saldo"/>
             <button type="button" data-action="save-account-start" data-account="${escapeHtml(acc.nombre)}" class="h-9 px-3 rounded-lg bg-primary text-on-primary text-label-md font-semibold">Guardar</button>
           </div>
-          <p class="text-[11px] text-on-surface-variant">${credit ? 'Lo que debes en la tarjeta' : 'Lo que hay en la cuenta'} ese día, antes de los movimientos de esa fecha. Desde ahí suman y restan los movimientos registrados en la app.</p>
+          <p class="text-[11px] text-on-surface-variant">${credit ? 'Lo que debías' : 'Lo que tenías'} al empezar ese día.</p>
         </div>
         <div class="bg-surface-container-low rounded-lg p-2.5 space-y-2">
           <span class="text-[12px] font-semibold text-on-surface block">${credit ? 'Ajustar a la deuda real' : 'Ajustar al saldo real'} (CAD)</span>
@@ -2252,7 +2380,7 @@ function accountRowsHtml(acc) {
             <input type="number" inputmode="decimal" step="any" data-account-real="${escapeHtml(acc.nombre)}" placeholder="${Math.abs(bal).toFixed(2)}" class="flex-1 min-w-0 h-9 px-2 rounded-lg bg-surface-container-lowest border border-slate-200 text-body-sm" aria-label="${credit ? 'Deuda real' : 'Saldo real'}"/>
             <button type="button" data-action="adjust-account" data-account="${escapeHtml(acc.nombre)}" class="h-9 px-3 rounded-lg bg-primary text-on-primary text-label-md font-semibold">Ajustar</button>
           </div>
-          <p class="text-[11px] text-on-surface-variant">Escribe ${credit ? 'lo que debes hoy según el banco' : 'el saldo de hoy según el banco'}. La diferencia queda como «${AJUSTE_SALDO}» con fecha de hoy: no cuenta como gasto ni ingreso y puedes borrarla.</p>
+          <p class="text-[11px] text-on-surface-variant">Escribe ${credit ? 'lo que debes hoy según el banco' : 'el saldo de hoy según el banco'}; la diferencia no cuenta como gasto.</p>
         </div>
         <div class="flex gap-2">
           <button type="button" data-action="open-transfer" data-account="${escapeHtml(acc.nombre)}" class="flex-1 h-9 rounded-lg border border-outline-variant text-label-md font-semibold text-secondary flex items-center justify-center gap-1"><span class="material-symbols-outlined text-[18px]">swap_horiz</span>${credit ? 'Pagar tarjeta' : 'Transferir'}</button>
@@ -2294,15 +2422,47 @@ function renderAccountsView() {
         ${b.accs.map(accountRowsHtml).join('')}
       </div>`).join('');
 
-  const sinCuenta = state.movementsWithoutAccount();
+  const out = state.movementsOutsideAccounts();
   const note = document.getElementById('accNote');
   if (note) {
     const parts = [];
-    if (sinCuenta > 0) parts.push(`${sinCuenta} movimiento${sinCuenta === 1 ? '' : 's'} registrado${sinCuenta === 1 ? '' : 's'} antes de las cuentas no tiene${sinCuenta === 1 ? '' : 'n'} cuenta y no cuenta${sinCuenta === 1 ? '' : 'n'} en los saldos. Si quieres, edítalo${sinCuenta === 1 ? '' : 's'} en Movimientos y elige la cuenta.`);
-    if (state.isFullSync() && !state.supportsAccounts()) parts.push('Actualiza el Apps Script a la v8 para guardar en la hoja los saldos iniciales y las transferencias; mientras tanto solo están en este dispositivo.');
+    const pl = n => (n === 1 ? '' : 's');
+    if (out.sinCuenta > 0) parts.push(`${out.sinCuenta} movimiento${pl(out.sinCuenta)} sin cuenta no se incluye${out.sinCuenta === 1 ? '' : 'n'} en los saldos (edítalo${pl(out.sinCuenta)} en Movimientos para elegirla).`);
+    if (out.otraCuenta > 0) parts.push(`${out.otraCuenta} movimiento${pl(out.otraCuenta)} tiene${out.otraCuenta === 1 ? '' : 'n'} una cuenta inactiva o que ya no existe y no se incluye${out.otraCuenta === 1 ? '' : 'n'} en los saldos.`);
     note.innerHTML = parts.map(p => `<p>${escapeHtml(p)}</p>`).join('');
     note.classList.toggle('hidden', parts.length === 0);
   }
+  renderAccountsReconcile();
+}
+
+// "¿Por qué no es igual a ingresos − gastos?": del total de ingresos − gastos al saldo neto, fila por fila
+function renderAccountsReconcile() {
+  const box = document.getElementById('accReconcileRows');
+  if (!box) return;
+  const { rows, counts, neto } = state.accountsReconcile();
+  const n = k => (counts[k] ? ` (${counts[k]})` : '');
+  const lines = [
+    ['Ingresos − gastos de todo el historial', rows.total, true],
+    [`Movimientos sin cuenta${n('sinCuenta')}`, rows.sinCuenta],
+    [`En cuentas inactivas o que ya no existen${n('otraCuenta')}`, rows.otraCuenta],
+    [`Antes de la fecha del saldo inicial${n('antes')} · ya están en ese saldo`, rows.antes],
+    ['Saldos iniciales (las deudas restan)', rows.saldos],
+    [`Ajustes de saldo${n('ajustes')}`, rows.ajustes],
+    [`Transferencias con cuentas fuera del cálculo${n('transf')}`, rows.transf]
+  ].filter(([, v, always]) => always || Math.abs(v) >= 0.005);
+  const sum = lines.reduce((a, [, v]) => a + v, 0);
+  const diff = Math.round((neto - sum) * 100) / 100;
+  if (Math.abs(diff) >= 0.005) lines.push(['Redondeo', diff]);
+  const money = v => `${v < 0 ? '−' : '+'} ${formatCurrency(Math.abs(v), 'CAD')}`;
+  box.innerHTML = lines.map(([label, v], i) => `
+      <div class="flex items-start justify-between gap-3">
+        <span class="text-on-surface-variant">${escapeHtml(label)}</span>
+        <span class="font-semibold whitespace-nowrap ${i === 0 ? 'text-on-surface' : v < 0 ? 'text-error' : 'text-secondary'}">${i === 0 ? (v < 0 ? '−' : '') + formatCurrency(Math.abs(v), 'CAD') : money(v)}</span>
+      </div>`).join('') + `
+      <div class="flex items-start justify-between gap-3 border-t border-outline-variant pt-2 font-bold text-on-surface">
+        <span>Saldo en cuentas</span>
+        <span class="whitespace-nowrap">${neto < 0 ? '−' : ''}${formatCurrency(Math.abs(neto), 'CAD')}</span>
+      </div>`;
 }
 
 function saveAccountStart(nombre) {
@@ -2369,6 +2529,10 @@ function fillTransferSelects(origen) {
   } else if (acc) {
     from.value = acc.nombre;
     const other = state.accounts().find(a => a.nombre !== acc.nombre && a.tipo === 'credito' && a.titular === acc.titular) || state.accounts().find(a => a.nombre !== acc.nombre);
+    if (other) to.value = other.nombre;
+  } else {
+    // Sin cuenta de partida (botón general): que el destino no sea la misma cuenta que el origen
+    const other = state.accounts().find(a => a.nombre !== from.value);
     if (other) to.value = other.nombre;
   }
 }
@@ -2449,6 +2613,14 @@ function filteredSubcategories(macro, conf, q) {
   return subs.length ? subs : null;
 }
 
+// Botones de renombrar y eliminar (Ajustes → Categorías)
+function catalogEditButtons(attrs, label) {
+  return `<span class="flex items-center shrink-0">
+      <button type="button" data-action="cat-rename" ${attrs} class="p-1 rounded-full text-on-surface-variant hover:text-primary hover:bg-surface-container" aria-label="Renombrar ${escapeHtml(label)}"><span class="material-symbols-outlined text-[16px] align-middle">edit</span></button>
+      <button type="button" data-action="cat-delete" ${attrs} class="p-1 rounded-full text-on-surface-variant hover:text-error hover:bg-error-container/40" aria-label="Eliminar ${escapeHtml(label)}"><span class="material-symbols-outlined text-[16px] align-middle">delete</span></button>
+    </span>`;
+}
+
 function conceptsBlock(macro, subs, conceptSpent = {}) {
   const m = escapeHtml(macro);
   const cur = displayCurrency() === 'CAD' ? 'CA$' : '$';
@@ -2485,7 +2657,6 @@ function conceptsBlock(macro, subs, conceptSpent = {}) {
             <div class="flex items-center justify-between gap-2">
               <span class="flex items-center gap-0.5 min-w-0 ${custom ? 'text-on-secondary-container' : 'text-on-surface'}">
                 <button type="button" data-action="use-concept" ${attrs} class="text-body-sm text-left truncate hover:text-primary" title="${escapeHtml(c)} · tocar para registrar">${escapeHtml(shortConcept(c))}</button>
-                ${custom ? `<button type="button" data-action="remove-concept" ${attrs} class="leading-none text-on-surface-variant hover:text-error shrink-0" aria-label="Quitar concepto"><span class="material-symbols-outlined text-[14px] align-middle">close</span></button>` : ''}
               </span>
               <span class="relative shrink-0">
                 <span class="absolute left-2 top-1/2 -translate-y-1/2 text-outline text-[11px]">${cur}</span>
@@ -2532,9 +2703,12 @@ function removeCustomConcept(macro, sub, concepto) {
 function openCategoryModal() {
   const macroSel = document.getElementById('newCatMacro');
   if (macroSel) {
-    macroSel.innerHTML = macroList().map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
-    macroSel.value = form.macro;
+    macroSel.innerHTML = macroList().map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('')
+      + (state.canEditCatalog() ? '<option value="__new__">+ Nueva macro-categoría…</option>' : '');
+    macroSel.value = macroList().includes(form.macro) ? form.macro : macroList()[0];
   }
+  const macroName = document.getElementById('newCatMacroName');
+  if (macroName) macroName.value = '';
   updateCategorySubOptions();
   const subInput = document.getElementById('newCatSub');
   const conceptInput = document.getElementById('newCatConcept');
@@ -2546,22 +2720,45 @@ function openCategoryModal() {
 
 function updateCategorySubOptions() {
   const macro = document.getElementById('newCatMacro')?.value;
+  document.getElementById('newCatMacroNameBox')?.classList.toggle('hidden', macro !== '__new__');
   const list = document.getElementById('newCatSubList');
   if (!list || !macro) return;
   list.innerHTML = Object.keys(getCategorias()[macro]?.subcategorias || {}).map(s => `<option value="${escapeHtml(s)}"></option>`).join('');
 }
 
 function saveNewCategory() {
-  const macro = document.getElementById('newCatMacro')?.value;
-  const sub = (document.getElementById('newCatSub')?.value || '').trim().slice(0, 60);
+  const sel = document.getElementById('newCatMacro')?.value;
+  const isNewMacro = sel === '__new__';
+  let macro = isNewMacro ? (document.getElementById('newCatMacroName')?.value || '').trim().slice(0, 60) : sel;
+  let sub = (document.getElementById('newCatSub')?.value || '').trim().slice(0, 60);
   const concepto = (document.getElementById('newCatConcept')?.value || '').trim().slice(0, 80);
-  if (!getCategorias()[macro] || !sub || !concepto) {
+  if (isNewMacro && !macro) return showToast('Escribe el nombre de la macro-categoría', 'error');
+  // Si ya existe con otras mayúsculas, se usa la existente
+  macro = macroList().find(m => sameName(m, macro)) ?? macro;
+  if ((!isNewMacro && !getCategorias()[macro]) || !sub || !concepto) {
     showToast('Completa la subcategoría y el concepto', 'error');
     return;
   }
-  const existing = getCategorias()[macro].subcategorias[sub] || [];
+  sub = Object.keys(getCategorias()[macro]?.subcategorias || {}).find(x => sameName(x, sub)) ?? sub;
+  const existing = getCategorias()[macro]?.subcategorias[sub] || [];
   if (existing.some(c => normalizeText(c) === normalizeText(concepto))) {
     showToast('Ese concepto ya existe en esa subcategoría', 'error');
+    return;
+  }
+  if (state.supportsCatalogEdit()) {
+    // Script v10: queda en el catálogo de inmediato y se envía a BDGastos (o queda en cola sin conexión)
+    const cat = editableCatalog();
+    ((cat[macro] = cat[macro] || {})[sub] = cat[macro][sub] || []).push(concepto);
+    form.macro = macro;
+    form.sub = sub;
+    form.concepto = concepto;
+    ui.openAcc.add(macro);
+    ui.catalogOpen.add(macro);
+    state.queueCatalogOp('addCatalog', { type: 'gasto', macro, sub, concepto });
+    closeModal('categoryModal');
+    renderAll();
+    renderFormSelectors();
+    showToast(`Concepto "${concepto}" añadido a ${sub}${isNewMacro ? ` (nueva macro-categoría ${macro})` : ''}`);
     return;
   }
   // Se guarda en la app de inmediato; con el script v6 también se agrega a BDGastos
@@ -2573,6 +2770,7 @@ function saveNewCategory() {
   form.sub = sub;
   form.concepto = concepto;
   ui.openAcc.add(macro);
+  ui.catalogOpen.add(macro);
   closeModal('categoryModal');
   renderAll();
   renderFormSelectors();
@@ -2606,6 +2804,293 @@ function removeLocalConcept(macro, sub, concepto) {
   if (subs[sub].length === 0) delete subs[sub];
   if (Object.keys(subs).length === 0) delete state.data.customCategorias[macro];
   state.save();
+}
+
+// --------------------------------------------------------
+// Editar el catálogo de gastos (script v10; sin Sheets, solo en este dispositivo)
+// Una ruta es [macro], [macro, sub] o [macro, sub, concepto]. Renombrar a un nombre que ya
+// existe combina los dos; así "eliminar moviendo los gastos a otro" es renombrar al destino.
+// --------------------------------------------------------
+const CATALOG_LEVELS = ['macro-categoría', 'subcategoría', 'concepto'];
+
+function sameName(a, b) {
+  return String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+}
+
+// ¿La ruta [m, s, c] empieza por `path`? (sin distinguir mayúsculas, como el script)
+function pathMatches(vals, path) {
+  return path.every((p, i) => sameName(vals[i], p));
+}
+
+function pathLabel(path) {
+  return path.map((p, i) => (i === 2 ? shortConcept(p) : p)).join(' › ');
+}
+
+// Catálogo base editable: el de la hoja, o (sin hoja) una copia del de la app
+function editableCatalog() {
+  const sc = state.data.catalogoSheets || (state.data.catalogoSheets = { gasto: null, ingreso: null });
+  if (!sc.gasto || !Object.keys(sc.gasto).length) sc.gasto = JSON.parse(JSON.stringify(baseGastoCatalog()));
+  return sc.gasto;
+}
+
+// { macro: { sub: [conceptos] } } → misma forma con el prefijo `from` cambiado por `to` (sin repetidos).
+// Con to = null quita lo que empiece por `from`.
+function mapCatalog(map, from, to) {
+  const out = {};
+  Object.entries(map || {}).forEach(([m, subs]) => Object.entries(subs || {}).forEach(([sb, list]) => {
+    (list || []).forEach(c => {
+      let t = [m, sb, c];
+      if (pathMatches(t, from)) {
+        if (!to) return;
+        t = [...to, ...t.slice(from.length)];
+      }
+      // Si ya existe con otras mayúsculas, se usa el nombre existente
+      const mk = Object.keys(out).find(k => sameName(k, t[0])) ?? t[0];
+      const subsOut = out[mk] || (out[mk] = {});
+      const sk = Object.keys(subsOut).find(k => sameName(k, t[1])) ?? t[1];
+      const target = subsOut[sk] || (subsOut[sk] = []);
+      if (!target.some(x => sameName(x, t[2]))) target.push(t[2]);
+    });
+  }));
+  return out;
+}
+
+// Gastos y recurrentes que usan la ruta
+function catalogUsage(path) {
+  const gastos = state.data.gastos.filter(g => pathMatches([g.macroCategoria, g.subcategoria, g.concepto], path)).length;
+  const recurrentes = state.data.recurrentes.filter(t => t.type === 'gasto' && pathMatches([t.datos.macroCategoria, t.datos.subcategoria, t.datos.concepto], path)).length;
+  return { gastos, recurrentes, total: gastos + recurrentes };
+}
+
+// Límites (generales y por concepto) con el prefijo cambiado; al combinar, se suman. to = null los quita.
+function mapBudgets(from, to) {
+  const round = v => (state.data.presupuestoMoneda === 'CAD' ? Math.round(v * 100) / 100 : Math.round(v));
+  let changed = false;
+  if (from.length === 1) {
+    const p = state.data.presupuestos;
+    Object.keys(p).filter(k => sameName(k, from[0])).forEach(k => {
+      const v = Number(p[k]) || 0;
+      delete p[k];
+      changed = true;
+      if (!to) return;
+      const nk = Object.keys(p).find(x => sameName(x, to[0])) ?? to[0];
+      p[nk] = round((Number(p[nk]) || 0) + v);
+    });
+  }
+  const pc = {};
+  Object.entries(state.data.presupuestosConcepto).forEach(([k, v]) => {
+    let t = JSON.parse(k);
+    if (pathMatches(t, from)) {
+      changed = true;
+      if (!to) return;
+      t = [...to, ...t.slice(from.length)];
+    }
+    const nk = budgetKey(...t);
+    pc[nk] = pc[nk] === undefined ? Number(v) : round(Number(pc[nk]) + Number(v));
+  });
+  state.data.presupuestosConcepto = pc;
+  return changed;
+}
+
+function renameGastosPath(from, to) {
+  state.data.gastos.forEach(g => {
+    const vals = [g.macroCategoria, g.subcategoria, g.concepto];
+    if (!pathMatches(vals, from)) return;
+    const t = [...to, ...vals.slice(from.length)];
+    [g.macroCategoria, g.subcategoria, g.concepto] = t;
+  });
+}
+
+function renameCatalogPath(from, to) {
+  const re = vals => (pathMatches(vals, from) ? [...to, ...vals.slice(from.length)] : null);
+  const sc = editableCatalog();
+  state.data.catalogoSheets.gasto = mapCatalog(sc, from, to);
+  state.data.customCategorias = mapCatalog(state.data.customCategorias, from, to);
+  // Gastos: en la hoja los cambia el script; aquí se cambian igual (los pendientes se envían con el nombre nuevo)
+  renameGastosPath(from, to);
+  state.data.recurrentes.filter(t => t.type === 'gasto').forEach(tpl => {
+    const d = tpl.datos;
+    const t = re([d.macroCategoria, d.subcategoria, d.concepto]);
+    if (!t) return;
+    [d.macroCategoria, d.subcategoria, d.concepto] = [t[0], t[1] ?? d.subcategoria, t[2] ?? d.concepto];
+    state.markRecurringDirty(tpl);
+  });
+  const budgetsChanged = mapBudgets(from, to);
+  if (from.length === 1) {
+    if (ui.openAcc.delete(from[0])) ui.openAcc.add(to[0]);
+    if (ui.catalogOpen.delete(from[0])) ui.catalogOpen.add(to[0]);
+    if (sameName(conceptTrend.macro, from[0])) conceptTrend.macro = to[0];
+  }
+  state.queueCatalogOp('renameCatalog', { from, to });
+  if (budgetsChanged) state.markBudgetsDirty();
+  else state.save();
+}
+
+function deleteCatalogPath(from) {
+  state.data.catalogoSheets.gasto = mapCatalog(editableCatalog(), from, null);
+  state.data.customCategorias = mapCatalog(state.data.customCategorias, from, null);
+  const budgetsChanged = mapBudgets(from, null);
+  if (from.length === 1) ui.openAcc.delete(from[0]);
+  state.queueCatalogOp('deleteCatalog', { from });
+  if (budgetsChanged) state.markBudgetsDirty();
+  else state.save();
+}
+
+// Ajustes → Categorías de gastos: árbol con renombrar y eliminar
+function renderCatalogModal() {
+  const list = document.getElementById('catalogList');
+  if (!list) return;
+  const editable = state.canEditCatalog();
+  setText('catalogHint', editable
+    ? 'Renombrar también cambia los gastos ya registrados. Si eliminas algo con gastos, eliges a dónde moverlos.'
+    : 'Para renombrar o eliminar desde aquí, actualiza el Apps Script a la v10. Mientras tanto se cambian en la hoja (BDGastos).');
+  const cats = getCategorias();
+  list.innerHTML = Object.entries(cats).map(([macro, conf]) => {
+    const m = escapeHtml(macro);
+    const open = ui.catalogOpen.has(macro);
+    const subsEntries = Object.entries(conf.subcategorias);
+    const nConceptos = subsEntries.reduce((a, [, l]) => a + l.length, 0);
+    const subs = subsEntries.map(([sub, conceptos]) => {
+      const sa = `data-macro="${m}" data-sub="${escapeHtml(sub)}"`;
+      return `
+        <div class="bg-surface-container-lowest rounded-lg p-2 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-body-sm font-semibold text-on-surface truncate">${escapeHtml(sub)}</span>
+            ${editable ? catalogEditButtons(`data-level="2" ${sa}`, sub) : ''}
+          </div>
+          ${conceptos.map(c => {
+            const ca = `${sa} data-concepto="${escapeHtml(c)}"`;
+            const action = editable ? catalogEditButtons(`data-level="3" ${ca}`, c)
+              : isCustomConcept(macro, sub, c) ? `<button type="button" data-action="remove-concept" ${ca} class="p-1 text-on-surface-variant hover:text-error shrink-0" aria-label="Quitar concepto"><span class="material-symbols-outlined text-[16px] align-middle">close</span></button>` : '';
+            return `<div class="flex items-center justify-between gap-2 border-t border-slate-100 pt-1">
+              <span class="text-body-sm text-on-surface-variant truncate" title="${escapeHtml(c)}">${escapeHtml(shortConcept(c))}</span>${action}
+            </div>`;
+          }).join('')}
+        </div>`;
+    }).join('');
+    return `
+      <div class="rounded-xl bg-surface-container-low">
+        <div class="flex items-center gap-1 p-2">
+          <button type="button" data-action="toggle-catalog-macro" data-macro="${m}" class="flex-1 flex items-center gap-2 text-left min-w-0" aria-expanded="${open}">
+            <span class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-white" style="background-color: ${conf.color}"><span class="material-symbols-outlined text-[18px]">${conf.icon}</span></span>
+            <span class="flex flex-col min-w-0">
+              <span class="text-body-md font-bold text-on-surface truncate">${m}</span>
+              <span class="text-[11px] text-on-surface-variant">${subsEntries.length} subcategoría${subsEntries.length === 1 ? '' : 's'} · ${nConceptos} concepto${nConceptos === 1 ? '' : 's'}</span>
+            </span>
+            <span class="material-symbols-outlined text-[20px] text-outline ml-auto transition-transform ${open ? 'rotate-180' : ''}">expand_more</span>
+          </button>
+          ${editable ? catalogEditButtons(`data-level="1" data-macro="${m}"`, macro) : ''}
+        </div>
+        ${open ? `<div class="px-2 pb-2 space-y-1.5">${subs}</div>` : ''}
+      </div>`;
+  }).join('');
+}
+
+function catalogNotEditable() {
+  if (state.canEditCatalog()) return false;
+  showToast(state.data.sheetsProtocol === 2
+    ? 'Actualiza el Apps Script a la v10 (apps-script/Code.gs) para editar el catálogo desde la app'
+    : 'Con este script el catálogo solo se edita en la hoja (BDGastos)', 'error');
+  return true;
+}
+
+function pathFromDataset(d) {
+  return [d.macro, d.sub, d.concepto].slice(0, Number(d.level));
+}
+
+// Hermanos (mismo nivel y mismo padre) de una ruta
+function catalogSiblings(path) {
+  const cats = getCategorias();
+  if (path.length === 1) return Object.keys(cats);
+  if (path.length === 2) return Object.keys(cats[path[0]]?.subcategorias || {});
+  return cats[path[0]]?.subcategorias[path[1]] || [];
+}
+
+// Destinos posibles al eliminar moviendo: rutas del mismo nivel, salvo la propia
+function catalogTargets(path) {
+  const cats = getCategorias();
+  const out = [];
+  Object.entries(cats).forEach(([m, conf]) => {
+    if (path.length === 1) { out.push({ group: '', path: [m] }); return; }
+    Object.entries(conf.subcategorias).forEach(([sb, list]) => {
+      if (path.length === 2) out.push({ group: m, path: [m, sb] });
+      else list.forEach(c => out.push({ group: `${m} › ${sb}`, path: [m, sb, c] }));
+    });
+  });
+  return out.filter(t => !pathMatches(t.path, path) || t.path.length !== path.length);
+}
+
+function openCatalogEdit(mode, path) {
+  if (catalogNotEditable()) return;
+  const level = CATALOG_LEVELS[path.length - 1];
+  const name = path[path.length - 1];
+  ui.catEditing = { mode, path };
+  const nameInput = document.getElementById('catEditName');
+  const target = document.getElementById('catEditTarget');
+  setText('catEditTitle', mode === 'rename' ? `Renombrar ${level}` : `Eliminar ${level}`);
+  document.getElementById('catEditNameBox')?.classList.toggle('hidden', mode !== 'rename');
+  document.getElementById('catEditTargetBox')?.classList.toggle('hidden', mode !== 'move');
+  if (mode === 'rename') {
+    if (nameInput) nameInput.value = name;
+    setText('catEditText', `«${pathLabel(path)}». También cambian los gastos ya registrados, sus límites y los recurrentes${state.supportsCatalogEdit() ? ', en la app y en la hoja' : ''}. Si escribes un nombre que ya existe, se combinan.`);
+  } else {
+    const u = catalogUsage(path);
+    const parts = [];
+    if (u.gastos) parts.push(`${u.gastos} gasto${u.gastos === 1 ? '' : 's'}`);
+    if (u.recurrentes) parts.push(`${u.recurrentes} recurrente${u.recurrentes === 1 ? '' : 's'}`);
+    setText('catEditText', `«${pathLabel(path)}» tiene ${parts.join(' y ')}. Elige a dónde moverlos${path.length < 3 ? ` (sus ${path.length === 1 ? 'subcategorías y conceptos' : 'conceptos'} pasan al destino)` : ''}; después se elimina.`);
+    if (target) {
+      const groups = {};
+      catalogTargets(path).forEach(t => (groups[t.group] = groups[t.group] || []).push(t));
+      target.innerHTML = Object.entries(groups).map(([g, list]) => {
+        const opts = list.map(t => `<option value="${escapeHtml(JSON.stringify(t.path))}">${escapeHtml(path.length === 3 ? shortConcept(t.path[2]) : t.path[t.path.length - 1])}</option>`).join('');
+        return g ? `<optgroup label="${escapeHtml(g)}">${opts}</optgroup>` : opts;
+      }).join('');
+    }
+  }
+  setText('catEditSaveText', mode === 'rename' ? 'Renombrar' : 'Mover y eliminar');
+  openModal('catalogEditModal');
+  if (mode === 'rename') setTimeout(() => { nameInput?.focus(); nameInput?.select(); }, 100);
+}
+
+function startCatalogDelete(path) {
+  if (catalogNotEditable()) return;
+  if (path.length === 1 && macroList().length <= 1) return showToast('Debe quedar al menos una macro-categoría', 'error');
+  if (catalogUsage(path).total > 0) {
+    if (!catalogTargets(path).length) return showToast('No hay otro destino al cual mover sus gastos', 'error');
+    openCatalogEdit('move', path);
+    return;
+  }
+  const children = path.length === 1 ? ' con todas sus subcategorías y conceptos' : path.length === 2 ? ' con todos sus conceptos' : '';
+  if (!confirm(`¿Eliminar ${CATALOG_LEVELS[path.length - 1]} «${pathLabel(path)}»${children}? No tiene gastos registrados. Sus límites de presupuesto también se quitan.`)) return;
+  deleteCatalogPath(path);
+  renderAll();
+  renderFormSelectors();
+  showToast(`«${pathLabel(path)}» eliminado`);
+}
+
+function saveCatalogEdit() {
+  const ed = ui.catEditing;
+  if (!ed) return;
+  const { mode, path } = ed;
+  let to;
+  if (mode === 'rename') {
+    const name = (document.getElementById('catEditName')?.value || '').trim().slice(0, path.length === 3 ? 80 : 60);
+    if (!name) return showToast('Escribe el nombre', 'error');
+    if (name === path[path.length - 1]) { closeModal('catalogEditModal'); return; }
+    const existing = catalogSiblings(path).find(x => sameName(x, name) && !sameName(x, path[path.length - 1]));
+    if (existing && !confirm(`Ya existe «${existing}». ¿Combinar «${path[path.length - 1]}» con «${existing}»?`)) return;
+    to = [...path.slice(0, -1), existing ?? name];
+  } else {
+    try { to = JSON.parse(document.getElementById('catEditTarget')?.value || 'null'); } catch (e) { to = null; }
+    if (!Array.isArray(to) || to.length !== path.length) return showToast('Elige el destino', 'error');
+  }
+  renameCatalogPath(path, to);
+  ui.catEditing = null;
+  closeModal('catalogEditModal');
+  renderAll();
+  renderFormSelectors();
+  showToast(mode === 'rename' ? `Renombrado a «${pathLabel(to)}»` : `Movido a «${pathLabel(to)}» y eliminado «${pathLabel(path)}»`);
 }
 
 // --------------------------------------------------------
@@ -2694,7 +3179,7 @@ function renderBudgetsView() {
         <button type="button" class="w-full pt-1 flex items-center justify-between text-body-sm text-secondary font-semibold" data-action="toggle-acc" data-macro="${m}" aria-expanded="${isOpen}">
           <span class="flex items-center gap-1">
             <span class="material-symbols-outlined text-[18px]">account_tree</span>
-            ${Object.keys(conf.subcategorias).length} subcategorías · límite por concepto
+            Límites por concepto
           </span>
           <span class="material-symbols-outlined text-[20px] transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}">expand_more</span>
         </button>
@@ -2723,6 +3208,7 @@ function resetBudgets() {
   state.data.presupuestos = { ...PRESUPUESTOS_DEFAULT };
   state.data.presupuestosConcepto = {};
   state.data.presupuestoMoneda = 'COP';
+  state.ensureBudgetCurrency('CAD'); // los sugeridos están en COP: se pasan a CAD con la tasa de hoy
   state.markBudgetsDirty();
   renderAll();
   showToast('Presupuestos restablecidos');
@@ -2750,7 +3236,25 @@ function renderStatisticsView() {
     btn.setAttribute('aria-pressed', active);
   });
 
-  setText('statMonthLabel', r.label);
+  // Navegación ‹ periodo ›
+  setText('statPeriodLabel', period === 'mes' ? `${capitalize(monthLabel(ui.viewMonth))} ${ui.viewMonth.slice(0, 4)}` : period === 'anio' ? ui.viewMonth.slice(0, 4) : r.label);
+  const prevBtn = document.getElementById('statPrev');
+  const nextBtn = document.getElementById('statNext');
+  [prevBtn, nextBtn].forEach(b => b?.classList.toggle('invisible', period === 'total'));
+  if (nextBtn) {
+    nextBtn.disabled = !!r.isLatest;
+    nextBtn.classList.toggle('opacity-30', !!r.isLatest);
+  }
+  // ‹ se detiene en el primer registro
+  const first = firstDataMonth();
+  const atFirst = period === 'mes' ? ui.viewMonth <= first
+    : period === 'anio' ? ui.viewMonth.slice(0, 4) <= first.slice(0, 4)
+    : period === 'semana' ? r.start.slice(0, 7) < first : true;
+  if (prevBtn) {
+    prevBtn.disabled = atFirst;
+    prevBtn.classList.toggle('opacity-30', atFirst);
+  }
+
   setText('statTotalExpense', state.formatMoney(totalGastos));
   setText('statIncome', state.formatMoney(totalIngresos));
   const net = totalIngresos - totalGastos;
@@ -2760,7 +3264,7 @@ function renderStatisticsView() {
     netEl.classList.toggle('text-error-container', net < 0);
     netEl.classList.toggle('text-secondary-fixed', net >= 0);
   }
-  setText('statDailyPace', `${state.formatMoney(r.days > 0 ? totalGastos / r.days : 0)} / día`);
+  setText('statDailyPace', state.formatMoney(r.days > 0 ? totalGastos / r.days : 0));
 
   // Comparación con el periodo anterior equivalente
   const cmp = document.getElementById('statComparison');
@@ -2778,150 +3282,93 @@ function renderStatisticsView() {
         const pct = Math.round(Math.abs(diff / prev) * 100);
         const less = diff <= 0;
         cmp.className = `inline-flex flex-wrap items-center gap-1.5 py-1.5 px-2.5 rounded-lg self-start ${less ? 'bg-secondary-container text-on-secondary-container' : 'bg-error-container text-on-error-container'}`;
-        cmp.innerHTML = `
-          <span class="material-symbols-outlined text-[18px]">${less ? 'trending_down' : 'trending_up'}</span>
-          <span class="font-label-md font-semibold">${less ? '↓' : '↑'} ${pct}% ${less ? 'menos' : 'más'} que ${escapeHtml(r.prevLabel)}</span>
-          <span class="text-label-md opacity-80">(${less ? 'Ahorro' : 'Extra'} ${state.formatMoney(Math.abs(diff))})</span>
-        `;
+        cmp.title = `${less ? 'Menos' : 'Más'} que ${r.prevLabel}: ${state.formatMoney(Math.abs(diff))}`;
+        cmp.innerHTML = `<span class="font-label-md font-semibold">${less ? '↓' : '↑'} ${pct}% vs. ${escapeHtml(r.prevLabel)}</span>`;
       }
     }
   }
 
-  // Donut SVG
-  const circumference = 2 * Math.PI * 62;
-  const donutSvg = document.getElementById('donutSvgContainer');
-  const donutLegend = document.getElementById('donutLegendContainer');
-  const macros = macroList().filter(m => (macroTotals[m] || 0) > 0);
-  setText('donutCenterTotal', state.formatMoney(totalGastos));
-
-  if (donutSvg) {
-    let accOffset = 0;
-    let circlesHtml = `<circle cx="80" cy="80" fill="none" r="62" stroke="#eff4ff" stroke-width="20"></circle>`;
-    macros.forEach(macro => {
-      const len = (macroTotals[macro] / totalSpent) * circumference;
-      circlesHtml += `
-        <circle cx="80" cy="80" fill="none" r="62" stroke="${macroConf(macro).color}"
-          stroke-dasharray="${len.toFixed(1)} ${(circumference - len).toFixed(1)}"
-          stroke-dashoffset="-${accOffset.toFixed(1)}" stroke-width="20">
-          <title>${escapeHtml(macro)}: ${state.formatMoney(macroTotals[macro])}</title>
-        </circle>
-      `;
-      accOffset += len;
-    });
-    donutSvg.innerHTML = circlesHtml;
-  }
-
-  if (donutLegend) {
-    donutLegend.innerHTML = macros.length === 0
-      ? `<p class="text-body-sm text-on-surface-variant text-center py-2">No hay gastos en este periodo.</p>`
-      : macros.sort((a, b) => macroTotals[b] - macroTotals[a]).map(macro => {
-        const amt = macroTotals[macro];
-        return `
-          <div class="flex items-center justify-between p-2 rounded-lg hover:bg-surface-container-low transition-colors">
-            <div class="flex items-center gap-space-sm">
-              <div class="w-3.5 h-3.5 rounded-full" style="background-color: ${macroConf(macro).color}"></div>
-              <span class="font-body-md text-on-surface font-medium">${escapeHtml(macro)}</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span class="text-label-md text-on-surface-variant">${Math.round((amt / totalSpent) * 100)}%</span>
-              <span class="text-data-sm text-on-surface font-semibold">${state.formatMoney(amt)}</span>
-            </div>
-          </div>
-        `;
-      }).join('');
-  }
-
+  renderDonut(gastos, totalGastos, macroTotals);
   renderMonthlyBars();
-  renderSpendingTrend();
   renderConceptTrend();
-  renderBudgetVsSpent(r, gastos);
   renderTopConcepts(gastos, totalSpent);
 }
 
-// Cuántos meses de presupuesto corresponden al periodo de Estadísticas
-function budgetMonthsFor(period, monthKey) {
-  const cur = currentMonthKey();
-  if (period === 'semana') return 7 / (365.25 / 12);
-  // Meses entre dos claves AAAA-MM (ambas incluidas)
-  const count = (from, to) => {
-    let n = 0;
-    for (let k = from; k <= to && n < 600; k = shiftMonth(k, 1)) n++;
-    return n;
-  };
-  const first = firstDataMonth(); // antes del primer registro no hay gastos que comparar
-  if (period === 'anio') {
-    const y = monthKey.slice(0, 4);
-    const from = `${y}-01` > first ? `${y}-01` : first;
-    const to = y < cur.slice(0, 4) ? `${y}-12` : cur;
-    return Math.max(1, count(from, to));
+// ‹ › de Estadísticas: mueve el mes, el año o la semana mostrados (nunca más allá de hoy)
+function shiftStatsPeriod(dir) {
+  const p = ui.statsPeriod;
+  if (dir < 0 && document.getElementById('statPrev')?.disabled) return;
+  if (p === 'semana') {
+    ui.statsWeek = Math.max(0, (ui.statsWeek || 0) - dir);
+    renderStatisticsView();
+  } else if (p === 'anio') {
+    const cur = currentMonthKey();
+    const next = shiftMonth(ui.viewMonth, 12 * dir);
+    if (next.slice(0, 4) > cur.slice(0, 4)) return;
+    ui.viewMonth = next > cur ? cur : next;
+    renderAll();
+  } else if (p === 'mes') {
+    changeViewMonth(dir);
   }
-  if (period === 'total') return Math.max(1, count(first, cur));
-  return 1;
 }
 
-// Presupuesto vs. gastado de cada concepto con límite, agrupado por macro-categoría
-function renderBudgetVsSpent(r, gastos) {
-  const box = document.getElementById('statBudgetVsSpent');
-  if (!box) return;
-  const budgeted = state.conceptBudgetsOf();
-  const months = budgetMonthsFor(ui.statsPeriod, ui.viewMonth);
-  setText('statBudgetPeriod', ui.statsPeriod === 'mes' ? r.label
-    : ui.statsPeriod === 'semana' ? 'Últimos 7 días · presupuesto proporcional'
-    : `${r.label} · ${Math.round(months)} mes${Math.round(months) === 1 ? '' : 'es'} de presupuesto`);
-  if (budgeted.length === 0) {
-    setText('statBudgetSummary', '');
-    box.innerHTML = `<p class="text-body-sm text-on-surface-variant text-center py-3">Aún no hay conceptos con límite. Asígnalos en <button type="button" data-action="goto" data-view="presupuestos" class="text-secondary font-semibold underline">Presupuesto</button>: abre una categoría y escribe el límite de cada concepto.</p>`;
-    return;
-  }
-  const spentBy = {};
-  gastos.forEach(g => {
-    const k = budgetKey(g.macroCategoria, g.subcategoria, g.concepto);
-    spentBy[k] = (spentBy[k] || 0) + itemCOP(g);
-  });
-  const rows = budgeted.map(c => {
-    const limit = state.budgetToCOP(c.limite) * months;
-    const spent = spentBy[budgetKey(c.macro, c.sub, c.concepto)] || 0;
-    return { ...c, limit, spent, pct: limit > 0 ? (spent / limit) * 100 : 0 };
-  });
-  const over = rows.filter(x => x.pct > 100).length;
-  const near = rows.filter(x => x.pct >= 85 && x.pct <= 100).length;
-  const ok = rows.length - over - near;
-  document.getElementById('statBudgetSummary').innerHTML = [
-    [ok, ok === 1 ? 'va bien' : 'van bien', 'text-secondary'], [near, 'cerca del tope', 'text-on-surface-variant'], [over, over === 1 ? 'se pasó' : 'se pasaron', 'text-error']
-  ].filter(([n]) => n > 0).map(([n, t, c]) => `<span class="${c} font-semibold">${n} ${t}</span>`).join('<span class="text-outline"> · </span>');
+// Donut del periodo: por macro-categoría, o por subcategoría de la que se toque
+function renderDonut(gastos, totalGastos, macroTotals) {
+  const svg = document.getElementById('donutSvgContainer');
+  const legend = document.getElementById('donutLegendContainer');
+  const open = ui.statsDonutMacro;
+  const inMacro = open ? gastos.filter(g => g.macroCategoria === open) : [];
+  if (open && inMacro.length === 0) ui.statsDonutMacro = '';
+  const drill = !!ui.statsDonutMacro;
 
-  // Macro-categorías en el orden del catálogo; dentro, los más cerca del límite primero
-  const order = macroList();
-  const macros = [...new Set(rows.map(x => x.macro))].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
-  box.innerHTML = macros.map(m => {
-    const list = rows.filter(x => x.macro === m).sort((a, b) => b.pct - a.pct);
-    const tl = list.reduce((a, x) => a + x.limit, 0);
-    const ts = list.reduce((a, x) => a + x.spent, 0);
-    return `
-      <div class="space-y-2.5">
-        <div class="flex items-center justify-between gap-2 text-body-sm">
-          <span class="flex items-center gap-1.5 font-bold text-on-surface min-w-0">
-            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${macroConf(m).color}"></span><span class="truncate">${escapeHtml(m)}</span>
-          </span>
-          <span class="shrink-0 ${ts > tl ? 'text-error font-semibold' : 'text-on-surface-variant'}">${state.formatMoney(ts, { compact: true })} de ${state.formatMoney(tl, { compact: true })}</span>
-        </div>
-        ${list.map(x => {
-          const bad = x.pct > 100;
-          const color = bad ? 'bg-error' : x.pct >= 85 ? 'bg-[#e07b00]' : 'bg-secondary';
-          return `
-            <div class="space-y-1" title="${escapeHtml(x.sub)} › ${escapeHtml(x.concepto)}: ${state.formatMoney(x.spent)} de ${state.formatMoney(x.limit)}">
-              <div class="flex items-baseline justify-between gap-2">
-                <span class="text-body-sm text-on-surface min-w-0 truncate">${escapeHtml(shortConcept(x.concepto))}</span>
-                <span class="text-[11px] whitespace-nowrap ${bad ? 'text-error font-semibold' : 'text-on-surface-variant'}">${state.formatMoney(x.spent, { compact: true })} de ${state.formatMoney(x.limit, { compact: true })} · ${Math.round(x.pct)}%</span>
-              </div>
-              <div class="relative w-full h-3 rounded-full bg-surface-container-high overflow-hidden">
-                <div class="absolute inset-y-0 left-0 rounded-full ${color}" style="width: ${Math.min(x.pct, 100)}%"></div>
-              </div>
-              ${bad ? `<p class="text-[11px] text-error">Excedido por ${state.formatMoney(x.spent - x.limit)}</p>` : ''}
+  let parts;
+  if (drill) {
+    const bySub = {};
+    inMacro.forEach(g => { const k = g.subcategoria || 'Sin subcategoría'; bySub[k] = (bySub[k] || 0) + itemCOP(g); });
+    parts = Object.keys(bySub).sort((a, b) => bySub[b] - bySub[a])
+      .map((k, i) => ({ name: k, amt: bySub[k], color: CONCEPT_COLORS[i % CONCEPT_COLORS.length] }));
+  } else {
+    parts = macroList().filter(m => (macroTotals[m] || 0) > 0).sort((a, b) => macroTotals[b] - macroTotals[a])
+      .map(m => ({ name: m, amt: macroTotals[m], color: macroConf(m).color }));
+  }
+  const total = drill ? parts.reduce((a, x) => a + x.amt, 0) : totalGastos;
+  const base = total || 1;
+
+  setText('donutTitle', drill ? ui.statsDonutMacro : 'En qué se va el dinero');
+  document.getElementById('donutBack')?.classList.toggle('hidden', !drill);
+  document.getElementById('donutHint')?.classList.toggle('hidden', drill || parts.length === 0);
+  setText('donutCenterTotal', state.formatMoney(total));
+
+  if (svg) {
+    const circumference = 2 * Math.PI * 62;
+    let acc = 0;
+    svg.innerHTML = `<circle cx="80" cy="80" fill="none" r="62" stroke="#eff4ff" stroke-width="20"></circle>` + parts.map(x => {
+      const len = (x.amt / base) * circumference;
+      const c = `<circle cx="80" cy="80" fill="none" r="62" stroke="${x.color}" stroke-dasharray="${len.toFixed(1)} ${(circumference - len).toFixed(1)}" stroke-dashoffset="-${acc.toFixed(1)}" stroke-width="20"><title>${escapeHtml(x.name)}: ${state.formatMoney(x.amt)}</title></circle>`;
+      acc += len;
+      return c;
+    }).join('');
+  }
+
+  if (legend) {
+    legend.innerHTML = parts.length === 0
+      ? `<p class="text-body-sm text-on-surface-variant text-center py-2">No hay gastos en este periodo.</p>`
+      : parts.map(x => {
+        const inner = `
+            <div class="flex items-center gap-space-sm min-w-0">
+              <div class="w-3.5 h-3.5 rounded-full shrink-0" style="background-color: ${x.color}"></div>
+              <span class="font-body-md text-on-surface font-medium truncate">${escapeHtml(x.name)}</span>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+              <span class="text-label-md text-on-surface-variant">${Math.round((x.amt / base) * 100)}%</span>
+              <span class="text-data-sm text-on-surface font-semibold">${state.formatMoney(x.amt)}</span>
+              ${drill ? '' : '<span class="material-symbols-outlined text-[18px] text-outline -ml-1">chevron_right</span>'}
             </div>`;
-        }).join('')}
-      </div>`;
-  }).join('<hr class="border-slate-100"/>');
+        return drill
+          ? `<div class="flex items-center justify-between gap-2 p-2 rounded-lg">${inner}</div>`
+          : `<button type="button" data-action="stats-donut" data-macro="${escapeHtml(x.name)}" class="w-full text-left flex items-center justify-between gap-2 p-2 rounded-lg hover:bg-surface-container-low transition-colors">${inner}</button>`;
+      }).join('');
+  }
 }
 
 // Primer mes con algún registro (gasto o ingreso); si no hay datos, el mes que se está viendo
@@ -2943,28 +3390,6 @@ function shortNum(v) {
   const a = Math.abs(v);
   const f = (x, u) => `${(Math.round(x * 10) / 10).toString().replace(/\.0$/, '')}${u}`;
   return a >= 1e6 ? f(v / 1e6, 'M') : a >= 1e3 ? f(v / 1e3, 'k') : a >= 100 ? String(Math.round(v)) : f(v, '');
-}
-
-// Evolución del gasto mensual (hasta 12 meses, desde el primer registro) como línea con el valor de cada mes
-function renderSpendingTrend() {
-  const container = document.getElementById('statSpendLine');
-  if (!container) return;
-  const keys = monthsWindow(12);
-  // Gasto de cada mes por macro-categoría; solo las categorías con gasto en la ventana
-  const perMonth = keys.map(k => state.macroTotals(state.gastosEntre(...state.monthBounds(k))));
-  const series = macroList()
-    .map(m => ({ m, color: macroConf(m).color, vals: perMonth.map(t => t[m] || 0) }))
-    .map(x => ({ ...x, total: x.vals.reduce((a, v) => a + v, 0) }))
-    .filter(x => x.total > 0)
-    .sort((a, b) => b.total - a.total);
-  const totalAll = series.reduce((a, x) => a + x.total, 0);
-  setText('statSpendAvg', `Prom. ${state.formatMoney(totalAll / keys.length, { compact: true })}/mes`);
-  if (series.length === 0) {
-    container.innerHTML = `<p class="text-body-sm text-on-surface-variant text-center py-4">Aún no hay gastos registrados.</p>`;
-    return;
-  }
-
-  container.innerHTML = lineChartHtml(keys, series, 'Evolución de gastos por mes y categoría');
 }
 
 // Gráfica de líneas suaves con eje Y, valores sobre los puntos y leyenda. series: [{ m: nombre, color, vals[] }]
@@ -3026,7 +3451,7 @@ function lineChartHtml(keys, series, aria) {
 }
 
 // Evolución por concepto: se elige la macro-categoría y qué conceptos dibujar
-const conceptTrend = { macro: null, picked: null, forMacro: null, touched: false };
+const conceptTrend = { macro: '', picked: null, forMacro: null, touched: false }; // macro '' = todas las categorías
 const CONCEPT_COLORS = ['#00342b', '#e07b00', '#2563eb', '#b91c1c', '#7c3aed', '#0f766e', '#c026d3', '#65a30d', '#0891b2', '#a16207'];
 const conceptOf = g => g.concepto || g.subcategoria || 'Sin concepto';
 
@@ -3045,15 +3470,31 @@ function renderConceptTrend() {
   const select = document.getElementById('statConceptMacro');
   const chips = document.getElementById('statConceptChips');
   const chart = document.getElementById('statConceptLine');
+  const picker = document.getElementById('statConceptPicker');
   if (macros.length === 0) {
     select.innerHTML = '';
     chips.innerHTML = '';
     chips.dataset.key = '';
+    picker?.classList.add('hidden');
+    setText('statSpendAvg', '');
     chart.innerHTML = `<p class="text-body-sm text-on-surface-variant text-center py-4">Aún no hay gastos registrados.</p>`;
     return;
   }
-  if (!macros.includes(conceptTrend.macro)) conceptTrend.macro = macros[0];
-  select.innerHTML = macros.map(m => `<option value="${escapeHtml(m)}"${m === conceptTrend.macro ? ' selected' : ''}>${escapeHtml(m)}</option>`).join('');
+  if (conceptTrend.macro && !macros.includes(conceptTrend.macro)) conceptTrend.macro = '';
+  select.innerHTML = `<option value=""${conceptTrend.macro ? '' : ' selected'}>Todas las categorías</option>` +
+    macros.map(m => `<option value="${escapeHtml(m)}"${m === conceptTrend.macro ? ' selected' : ''}>${escapeHtml(m)} por concepto</option>`).join('');
+  picker?.classList.toggle('hidden', !conceptTrend.macro);
+
+  // Todas: una línea por macro-categoría con su gasto de cada mes
+  if (!conceptTrend.macro) {
+    const series = macros.map(m => ({
+      m, color: macroConf(m).color,
+      vals: keys.map(k => sumValor(gastos.filter(g => g.macroCategoria === m && g.fecha && g.fecha.slice(0, 7) === k)))
+    }));
+    setText('statSpendAvg', `Prom. ${state.formatMoney(sumValor(gastos) / keys.length, { compact: true })}/mes`);
+    chart.innerHTML = lineChartHtml(keys, series, 'Evolución de gastos por mes y categoría');
+    return;
+  }
 
   // Conceptos de esa categoría, de mayor a menor gasto
   const inMacro = gastos.filter(g => g.macroCategoria === conceptTrend.macro);
@@ -3087,6 +3528,7 @@ function renderConceptTrend() {
   const allBtn = document.getElementById('statConceptAll');
   if (allBtn) allBtn.textContent = nPicked === concepts.length ? 'Ninguno' : 'Todos';
 
+  setText('statSpendAvg', `Prom. ${state.formatMoney(sumValor(inMacro) / keys.length, { compact: true })}/mes`);
   const series = concepts.filter(c => conceptTrend.picked.has(c)).map(c => ({
     m: c,
     color: colorOf(c),
@@ -3164,11 +3606,10 @@ function renderTopConcepts(gastos, totalSpent) {
           <span class="text-on-surface font-medium truncate">${i + 1}. ${escapeHtml(shortConcept(name))}</span>
           <span class="text-on-surface font-semibold shrink-0">${state.formatMoney(v.amt)}</span>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center">
           <div class="flex-1 h-1.5 rounded-full bg-surface-container-high overflow-hidden">
             <div class="h-full rounded-full" style="width: ${(v.amt / totalSpent) * 100}%; background-color: ${macroConf(v.macro).color}"></div>
           </div>
-          <span class="text-[11px] text-on-surface-variant shrink-0">${v.n} mov.</span>
         </div>
       </div>
     `).join('');
@@ -3194,35 +3635,61 @@ function computeAlerts() {
     }
   });
 
-  const pending = state.pendingCount();
+  // Solo lo que pide acción sobre tu dinero o tus registros; lo técnico va en Ajustes (technicalNotices)
   const rejected = state.getPending().filter(p => p.item.syncError);
   if (rejected.length > 0 && state.data.googleScriptUrl) {
     const first = rejected[0].item;
     alerts.push({ level: 'error', icon: 'sync_problem', title: `Google Sheets rechazó ${rejected.length} registro(s)`, text: `${shortConcept(first.concepto)} (${formatDisplayDate(first.fecha)}): ${first.syncError} Edítalo para corregirlo.` });
   }
-  if (pending - rejected.length > 0 && state.data.googleScriptUrl) {
-    alerts.push({ level: 'info', icon: 'cloud_off', title: 'Cambios sin sincronizar', text: `${pending - rejected.length} cambio(s) aún no llegan a Google Sheets. Se reintentará al recuperar la conexión.` });
-  }
-  if (state.isFullSync() && state.data.sheetsVersion === 8) {
-    alerts.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v9)', text: 'Con la nueva versión de apps-script/Code.gs, los límites por concepto se guardan en la pestaña Presupuestos de la hoja y son los mismos en los dos celulares. Hoy solo están en este.' });
-  }
-  if (state.isFullSync() && state.data.sheetsVersion > 0 && state.data.sheetsVersion < 8) {
-    alerts.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v9)', text: state.data.sheetsVersion < 6
-      ? 'La nueva versión de apps-script/Code.gs funciona con Tablas de Google Sheets, lee tus categorías de BDGastos/BDIngresos, comparte presupuestos y recurrentes, y guarda tus cuentas, saldos y transferencias en la hoja.'
-      : state.data.sheetsVersion < 7
-        ? 'Con la nueva versión de apps-script/Code.gs, tus presupuestos, recurrentes, cuentas y transferencias se guardan en la hoja y son los mismos en todos tus dispositivos.'
-        : 'Con la nueva versión de apps-script/Code.gs, la cuenta de cada movimiento, los saldos iniciales y las transferencias se guardan en la hoja. Hoy las transferencias y los saldos solo están en este dispositivo.' });
-  }
-  if (state.data.googleScriptUrl && state.data.sheetsProtocol === 1) {
-    alerts.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script', text: 'Con el script antiguo, editar o borrar no llega a Google Sheets. Reemplázalo por apps-script/Code.gs para sincronizar en ambos sentidos.' });
-  }
-
   const ingresos = state.getIngresosMes(key);
   const gastos = state.getGastosMes(key);
   if (ingresos > 0 && gastos > ingresos) {
     alerts.push({ level: 'warning', icon: 'account_balance_wallet', title: 'Gastas más de lo que ingresa', text: `Este mes los gastos superan a los ingresos por ${state.formatMoney(gastos - ingresos)}.` });
   }
   return alerts;
+}
+
+// Avisos de sincronización y del Apps Script: se muestran en Ajustes, no en la campana
+function technicalNotices() {
+  const notices = [];
+  const pending = state.pendingCount();
+  const rejected = state.getPending().filter(p => p.item.syncError);
+  if (pending - rejected.length > 0 && state.data.googleScriptUrl) {
+    notices.push({ level: 'info', icon: 'cloud_off', title: 'Cambios sin sincronizar', text: `${pending - rejected.length} cambio(s) se enviarán a Google Sheets al recuperar la conexión.` });
+  }
+  if (state.isFullSync() && (state.data.sheetsVersion === 8 || state.data.sheetsVersion === 9)) {
+    notices.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v10)', text: state.data.sheetsVersion === 8
+      ? 'Publica la nueva versión de apps-script/Code.gs para guardar en la hoja los límites por concepto y editar las categorías desde la app.'
+      : 'Publica la nueva versión de apps-script/Code.gs para renombrar y eliminar categorías y conceptos desde la app.' });
+  }
+  if (state.isFullSync() && state.data.sheetsVersion > 0 && state.data.sheetsVersion < 8) {
+    notices.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v10)', text: state.data.sheetsVersion < 6
+      ? 'La nueva versión de apps-script/Code.gs funciona con Tablas de Google Sheets, lee tus categorías de BDGastos/BDIngresos, comparte presupuestos y recurrentes, y guarda tus cuentas, saldos y transferencias en la hoja.'
+      : state.data.sheetsVersion < 7
+        ? 'Con la nueva versión de apps-script/Code.gs, tus presupuestos, recurrentes, cuentas y transferencias se guardan en la hoja y son los mismos en todos tus dispositivos.'
+        : 'Con la nueva versión de apps-script/Code.gs, la cuenta de cada movimiento, los saldos iniciales y las transferencias se guardan en la hoja. Hoy las transferencias y los saldos solo están en este dispositivo.' });
+  }
+  if (state.data.googleScriptUrl && state.data.sheetsProtocol === 1) {
+    notices.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script', text: 'Con el script antiguo, editar o borrar no llega a Google Sheets. Reemplázalo por apps-script/Code.gs para sincronizar en ambos sentidos.' });
+  }
+
+  return notices;
+}
+
+function renderSettingsNotices() {
+  const notices = technicalNotices();
+  document.getElementById('settingsDot')?.classList.toggle('hidden', notices.length === 0);
+  const box = document.getElementById('settingsNotices');
+  if (!box) return;
+  box.classList.toggle('hidden', notices.length === 0);
+  box.innerHTML = notices.map(n => `
+    <div class="p-2.5 rounded-xl bg-surface-container flex items-start gap-2">
+      <span class="material-symbols-outlined text-secondary text-[18px] mt-0.5">${n.icon}</span>
+      <div>
+        <p class="text-body-sm font-semibold text-on-surface">${escapeHtml(n.title)}</p>
+        <p class="text-[12px] text-on-surface-variant">${escapeHtml(n.text)}</p>
+      </div>
+    </div>`).join('');
 }
 
 function renderNotifications() {
@@ -3522,6 +3989,7 @@ function initForm() {
 function resetForm() {
   form.editing = null;
   form.fromTemplate = null;
+  form.keep = null; // categoría del registro que se edita (aunque ya no esté en el catálogo)
   form.moneda = state.data.registroMoneda;
   form.medio = state.data.registroMedio;
   form.cuenta = state.account(state.data.registroCuenta) ? state.account(state.data.registroCuenta).nombre : '';
@@ -3670,6 +4138,13 @@ function renderFormSelectors() {
 
   // Macro-categorías
   const categorias = getCategorias();
+  // Al editar, la macro y la subcategoría del registro se ofrecen aunque ya no estén en el
+  // catálogo (p. ej. "Varios" en filas antiguas): si no, se cambiarían sin avisar al guardar
+  const keep = form.keep || {};
+  if (keep.macro) {
+    if (!categorias[keep.macro]) categorias[keep.macro] = { ...macroConf(keep.macro), subcategorias: {} };
+    if (keep.sub && !categorias[keep.macro].subcategorias[keep.sub]) categorias[keep.macro].subcategorias[keep.sub] = [];
+  }
   if (!categorias[form.macro]) form.macro = Object.keys(categorias)[0];
   const macroGrid = document.getElementById('regMacroGrid');
   if (macroGrid) {
@@ -3710,7 +4185,8 @@ function renderFormSelectors() {
   }
 
   // Tipos de ingreso
-  const ingresos = ingresoCatalog();
+  const ingresos = { ...ingresoCatalog() };
+  if (keep.tipo && !ingresos[keep.tipo]) ingresos[keep.tipo] = { icon: INGRESO_ICONS[keep.tipo] || 'payments', conceptos: [] };
   if (!ingresos[form.tipoIngreso]) form.tipoIngreso = Object.keys(ingresos)[0];
   const tipoGrid = document.getElementById('regTipoIngresoGrid');
   if (tipoGrid) {
@@ -3756,6 +4232,7 @@ function startEdit(type, id) {
   if (!item) return;
   form.editing = { type, id, synced: item.synced === true };
   form.type = type;
+  form.keep = type === 'gasto' ? { macro: item.macroCategoria, sub: item.subcategoria } : { tipo: item.tipoIngreso };
   if (type === 'gasto') {
     form.macro = item.macroCategoria;
     form.sub = item.subcategoria;
@@ -3785,6 +4262,7 @@ function startFromTemplate(tplId, monthKey) {
   const d = tpl.datos;
   form.type = tpl.type;
   form.fromTemplate = { tplId, monthKey };
+  form.keep = tpl.type === 'gasto' ? { macro: d.macroCategoria, sub: d.subcategoria } : { tipo: d.tipoIngreso };
   form.moneda = d.moneda === 'CAD' ? 'CAD' : 'COP';
   form.medio = MEDIOS_PAGO[d.medioPago] ? d.medioPago : state.data.registroMedio;
   form.cuenta = state.account(d.cuenta)?.nombre || form.cuenta;
@@ -3845,11 +4323,18 @@ async function saveForm() {
     // Registro de un recurrente propuesto (id fijo por mes: no se duplica)
     const { tplId, monthKey } = form.fromTemplate;
     const tpl = state.data.recurrentes.find(t => t.id === tplId);
-    if (tpl) {
-      state.addMovement(tpl.type, { ...fields, id: recurringMovementId(tpl, monthKey), recurrenteId: tpl.id }).then(renderAll);
+    const recId = tpl && recurringMovementId(tpl, monthKey);
+    if (tpl && state.find(tpl.type, recId)) {
+      // Ya se registró (p. ej. desde otro dispositivo mientras se revisaba): no se duplica
       markRecurringDone(tpl, monthKey);
+      showToast(`${label} recurrente de ${monthLabel(monthKey).toLowerCase()} ya estaba registrado`, 'info');
+    } else {
+      if (tpl) {
+        state.addMovement(tpl.type, { ...fields, id: recId, recurrenteId: tpl.id }).then(renderAll);
+        markRecurringDone(tpl, monthKey);
+      }
+      showToast(`${label} recurrente de ${amountText} registrado`);
     }
-    showToast(`${label} recurrente de ${amountText} registrado`);
   } else if (form.editing) {
     const { type, id, synced } = form.editing;
     const item = state.updateMovement(type, id, fields);
@@ -3924,6 +4409,7 @@ function initModals() {
   document.getElementById('btnNewCategory')?.addEventListener('click', openCategoryModal);
   document.getElementById('newCatMacro')?.addEventListener('change', updateCategorySubOptions);
   document.getElementById('saveCategoryBtn')?.addEventListener('click', saveNewCategory);
+  document.getElementById('catEditName')?.addEventListener('keydown', e => { if (e.key === 'Enter') saveCatalogEdit(); });
 }
 
 window.openSheetsConfigModal = () => openModal('sheetsConfigModal');
@@ -3954,7 +4440,13 @@ function initSettings() {
       showToast('La URL debe ser de una aplicación web de Apps Script: https://script.google.com/macros/s/.../exec', 'error');
       return;
     }
-    const changed = url !== state.data.googleScriptUrl || token !== state.data.sheetsToken;
+    const urlChanged = url !== state.data.googleScriptUrl;
+    const changed = urlChanged || token !== state.data.sheetsToken;
+    if (urlChanged) {
+      // Otro script: la hoja manda si ya tiene presupuestos o cuentas (si está vacía, se suben los de la app)
+      state.data.presupuestosPendientes = 0;
+      state.data.cuentasPendientes = 0;
+    }
     state.data.googleScriptUrl = url;
     state.data.sheetsToken = token;
     if (changed) state.data.sheetsProtocol = 0;
@@ -4026,11 +4518,11 @@ window.confirmResetAll = function() {
   const note = state.data.googleScriptUrl
     ? '\n\nSolo se vacía este dispositivo: tu Google Sheet no se modifica y los datos volverán al sincronizar.'
     : '\n\nTip: exporta un respaldo antes.';
-  if (confirm(`¿Deseas vaciar todos los gastos e ingresos registrados en la app? Tu balance quedará en $0.${note}`)) {
+  if (confirm(`¿Deseas vaciar todos los gastos, ingresos y transferencias registrados en la app? Las cuentas quedarán con su saldo inicial.${note}`)) {
     state.clearAllMovements();
     renderAll();
     closeModal('sheetsConfigModal');
-    showToast('Registros vaciados: balance en $0');
+    showToast('Registros vaciados');
   }
 };
 
@@ -4057,7 +4549,7 @@ function showToast(message, type = 'success') {
 // ========================================================
 const CONVERTER_STATE = {
   direction: 'COP_TO_CAD', // 'COP_TO_CAD' | 'CAD_TO_COP'
-  rateCadToCop: 2240.24,   // Tasa de partida estimada
+  rateCadToCop: 3000,      // Aproximada, solo hasta obtener la primera tasa real (igual que FALLBACK_RATE del script)
   lastUpdated: null,
   isLoading: false
 };
@@ -4095,56 +4587,36 @@ async function fetchLiveExchangeRate(isManualRefresh = false) {
   if (refreshIcon) refreshIcon.classList.add('animate-spin');
   CONVERTER_STATE.isLoading = true;
 
+  // open.er-api.com (sin API key) y, si falla o no trae COP, exchangerate-api.com
+  const sources = ['https://open.er-api.com/v6/latest/CAD', 'https://api.exchangerate-api.com/v4/latest/CAD'];
   try {
-    // API primaria: open.er-api.com (sin API key, tasas oficiales de mercado, alta velocidad)
-    const res = await fetch('https://open.er-api.com/v6/latest/CAD');
-    if (!res.ok) throw new Error('Error en API primaria');
-    const data = await res.json();
-    
-    if (data && data.rates && data.rates.COP) {
-      CONVERTER_STATE.rateCadToCop = parseFloat(data.rates.COP);
-      CONVERTER_STATE.lastUpdated = new Date();
-      localStorage.setItem('gastosapp_cad_cop_rate', JSON.stringify({
-        rate: CONVERTER_STATE.rateCadToCop,
-        timestamp: CONVERTER_STATE.lastUpdated.toISOString()
-      }));
+    for (const url of sources) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const rate = parseFloat(data && data.rates && data.rates.COP);
+        if (!(rate > 0)) throw new Error('Respuesta sin tasa COP');
 
-      updateConverterUI();
-      calculateConversion();
-      renderAll(); // los montos en CAD dependen de la tasa
-      if (isManualRefresh) {
-        showToast(`Cotización actualizada: 1 CAD = $${Math.round(CONVERTER_STATE.rateCadToCop).toLocaleString('es-CO')} COP`);
-      }
-      return;
-    }
-  } catch (err) {
-    console.warn('Intentando API secundaria de respaldo...', err);
-    try {
-      // API secundaria (Fallback): exchangerate-api.com
-      const resFallback = await fetch('https://api.exchangerate-api.com/v4/latest/CAD');
-      const dataFallback = await resFallback.json();
-      if (dataFallback && dataFallback.rates && dataFallback.rates.COP) {
-        CONVERTER_STATE.rateCadToCop = parseFloat(dataFallback.rates.COP);
+        CONVERTER_STATE.rateCadToCop = rate;
         CONVERTER_STATE.lastUpdated = new Date();
         localStorage.setItem('gastosapp_cad_cop_rate', JSON.stringify({
-          rate: CONVERTER_STATE.rateCadToCop,
+          rate,
           timestamp: CONVERTER_STATE.lastUpdated.toISOString()
         }));
-
         updateConverterUI();
         calculateConversion();
-        renderAll();
+        ensureCadBudgets();
+        renderAll(); // los montos en CAD dependen de la tasa
         if (isManualRefresh) {
-          showToast(`Cotización actualizada: 1 CAD = $${Math.round(CONVERTER_STATE.rateCadToCop).toLocaleString('es-CO')} COP`);
+          showToast(`Cotización actualizada: 1 CAD = $${Math.round(rate).toLocaleString('es-CO')} COP`);
         }
         return;
-      }
-    } catch (err2) {
-      console.error('Error al consultar tasas de cambio:', err2);
-      if (isManualRefresh) {
-        showToast('No se pudo actualizar la tasa; usando última tasa guardada.');
+      } catch (err) {
+        console.warn(`No se pudo obtener la tasa de ${url}:`, err);
       }
     }
+    if (isManualRefresh) showToast('No se pudo actualizar la tasa; usando última tasa guardada.', 'info');
   } finally {
     CONVERTER_STATE.isLoading = false;
     if (refreshIcon) {
