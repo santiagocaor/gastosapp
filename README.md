@@ -56,7 +56,8 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - **Límite por concepto**: al abrir una macro-categoría aparecen sus subcategorías y conceptos (los mismos de Registrar), cada concepto con su campo de límite mensual, lo gastado en el mes y su barra. La subcategoría compara lo gastado en sus conceptos con límite contra la suma de esos límites (con barra y lo que queda), y la macro-categoría también; lo gastado en conceptos sin límite se muestra aparte («+ X sin límite») y no cuenta contra el presupuesto, ni en el total, ni en Inicio, ni en las alertas. Si ninguno de sus conceptos tiene límite, la macro-categoría usa su límite general (editable como antes) y cuenta todo su gasto.
   - Con el script v7 los límites se guardan en la pestaña **Presupuestos** de la hoja y se comparten entre dispositivos; desde la v9 también los límites por concepto.
   - Catálogo de subcategorías y conceptos dentro de cada categoría, con buscador; toca un concepto para registrarlo.
-  - **Conceptos propios**: botón *Concepto* para añadir subcategorías/conceptos nuevos.
+  - **Conceptos propios**: botón *Concepto* para añadir conceptos, subcategorías y macro-categorías nuevas.
+  - **Editar catálogo**: renombra (✏️) o elimina (🗑️) macro-categorías, subcategorías y conceptos desde la app. Renombrar también cambia los gastos ya registrados, sus límites y los recurrentes; si el nombre ya existe, se combinan. Si lo que eliminas tiene gastos, eliges a dónde moverlos (sus subcategorías o conceptos pasan al destino). Con Google Sheets se aplica también en BDGastos y en *Registro de Gastos* (script v10).
   - Los conceptos largos se muestran con un nombre corto (p. ej. “Restaurantes y bares”); en la hoja se guarda el nombre completo.
 - 🔔 **Alertas** de categorías cerca del tope o excedidas, gastos mayores que ingresos y registros sin sincronizar.
 - 💱 **Conversor COP ⇄ CAD** con tasa de mercado en vivo (es la tasa que usan los registros en CAD) (open.er-api.com, con respaldo en exchangerate-api.com).
@@ -135,7 +136,14 @@ Opcional: pon una clave en `CONFIG.TOKEN` y escríbela en el campo *Clave del sc
 - **Cuenta** se agrega al final de *Registro de Gastos*, *Registro de Ingresos* y *Recurrentes*. Los nombres deben coincidir con la pestaña Cuentas.
 - Con un script v7 la app guarda las transferencias y los saldos solo en el dispositivo y los envía al actualizar a la v8.
 
-Acciones del script (`POST`): `ping`, `list` (registros, transferencias, catálogo, presupuestos, recurrentes y cuentas), `catalog`, `addCatalog`, `upsert` (crea o actualiza por `id`; `type` gasto, ingreso o transferencia), `delete`, `setBudgets`, `upsertRecurring`, `deleteRecurring` y `setAccounts`. El `GET` sin clave devuelve el listado.
+### Catálogo editable desde la app (v10)
+
+- *Presupuesto → Editar catálogo* cambia la pestaña **BDGastos**: agregar, renombrar y eliminar macro-categorías, subcategorías y conceptos.
+- Renombrar cambia también las filas de *Registro de Gastos* con ese nombre; si el nombre nuevo ya existe, se combinan y se quitan las filas repetidas de BDGastos. Los presupuestos y recurrentes los actualiza la app.
+- El script no elimina nada que tenga gastos en la hoja: la app primero los mueve al destino que elijas.
+- Sin conexión, los cambios quedan en cola y se envían en orden. Con un script anterior a la v10 el catálogo se sigue editando en la hoja.
+
+Acciones del script (`POST`): `ping`, `list` (registros, transferencias, catálogo, presupuestos, recurrentes y cuentas), `catalog`, `addCatalog`, `upsert` (crea o actualiza por `id`; `type` gasto, ingreso o transferencia), `delete`, `renameCatalog`, `deleteCatalog`, `setBudgets`, `upsertRecurring`, `deleteRecurring` y `setAccounts`. El `GET` sin clave devuelve el listado.
 
 ---
 

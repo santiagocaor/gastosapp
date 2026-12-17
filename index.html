@@ -882,8 +882,12 @@
 
         <div class="flex items-center justify-between">
           <h2 class="text-headline-sm text-on-surface">Categorías y límites</h2>
-          <button type="button" data-action="reset-budgets" class="text-label-md text-secondary font-semibold hover:underline">Restablecer</button>
+          <div class="flex items-center gap-3">
+            <button type="button" data-action="toggle-cat-edit" class="flex items-center gap-1 text-label-md text-secondary font-semibold hover:underline"><span class="material-symbols-outlined text-[16px]">edit_note</span><span id="catEditToggleText">Editar catálogo</span></button>
+            <button type="button" data-action="reset-budgets" class="text-label-md text-secondary font-semibold hover:underline">Restablecer</button>
+          </div>
         </div>
+        <p id="catEditHint" class="hidden text-[12px] text-on-surface-variant bg-secondary-container/40 rounded-lg p-2.5 -mt-1">Toca <span class="material-symbols-outlined text-[14px] align-middle">edit</span> para renombrar una macro-categoría, subcategoría o concepto (también cambian los gastos ya registrados) y <span class="material-symbols-outlined text-[14px] align-middle">delete</span> para eliminarlo (si tiene gastos, eliges a dónde moverlos). Con <b>+ Concepto</b> agregas conceptos, subcategorías o macro-categorías nuevas.</p>
 
         <!-- Buscador del catálogo y nuevo concepto -->
         <div class="flex items-center gap-space-sm">
@@ -969,6 +973,10 @@
             <label class="text-label-md font-semibold text-on-surface block" for="newCatMacro">Macro-categoría</label>
             <select id="newCatMacro" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200 outline-none focus:ring-2 focus:ring-secondary"></select>
           </div>
+          <div id="newCatMacroNameBox" class="space-y-1 hidden">
+            <label class="text-label-md font-semibold text-on-surface block" for="newCatMacroName">Nombre de la macro-categoría nueva</label>
+            <input id="newCatMacroName" maxlength="60" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200 outline-none focus:ring-2 focus:ring-secondary" placeholder="Ej. Mascotas" type="text"/>
+          </div>
           <div class="space-y-1">
             <label class="text-label-md font-semibold text-on-surface block" for="newCatSub">Subcategoría</label>
             <input id="newCatSub" list="newCatSubList" maxlength="60" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200 outline-none focus:ring-2 focus:ring-secondary" placeholder="Existente o nueva (ej. Mascotas)" type="text"/>
@@ -978,12 +986,37 @@
             <label class="text-label-md font-semibold text-on-surface block" for="newCatConcept">Concepto</label>
             <input id="newCatConcept" maxlength="80" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200 outline-none focus:ring-2 focus:ring-secondary" placeholder="Ej. Comida para perro" type="text"/>
           </div>
-          <p class="text-[11px] text-on-surface-variant">Se guarda en la app. Si sincronizas con Sheets, el registro llegará con esta subcategoría y concepto.</p>
+          <p class="text-[11px] text-on-surface-variant">Se guarda en la app y, con Google Sheets conectado, también en la pestaña BDGastos.</p>
         </div>
         <button id="saveCategoryBtn" class="w-full h-11 bg-primary hover:bg-tertiary text-on-primary rounded-xl font-label-lg font-semibold shadow-xs transition-colors flex items-center justify-center gap-1.5" type="button">
           <span class="material-symbols-outlined text-[18px]">save</span>
           Guardar concepto
         </button>
+      </div>
+    </div>
+
+    <!-- Editar el catálogo: renombrar o eliminar moviendo los gastos -->
+    <div id="catalogEditModal" class="modal-overlay fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="catEditTitle">
+      <div class="w-full max-w-sm bg-surface-container-lowest rounded-2xl p-space-lg shadow-2xl space-y-space-md border border-slate-200">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div class="flex items-center gap-2 text-secondary">
+            <span class="material-symbols-outlined text-[24px]">edit_note</span>
+            <h3 id="catEditTitle" class="font-headline-sm text-on-surface">Editar catálogo</h3>
+          </div>
+          <button data-action="close-modal" data-modal="catalogEditModal" aria-label="Cerrar" class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-container-low text-on-surface-variant" type="button">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <p id="catEditText" class="text-[12px] text-on-surface-variant"></p>
+        <label id="catEditNameBox" class="block space-y-1">
+          <span class="text-label-md font-semibold text-on-surface">Nombre nuevo</span>
+          <input id="catEditName" maxlength="80" type="text" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200 outline-none focus:ring-2 focus:ring-secondary"/>
+        </label>
+        <label id="catEditTargetBox" class="block space-y-1 hidden">
+          <span class="text-label-md font-semibold text-on-surface">Mover los gastos a</span>
+          <select id="catEditTarget" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200"></select>
+        </label>
+        <button type="button" data-action="cat-edit-save" class="w-full h-11 rounded-xl bg-primary text-on-primary font-label-lg font-bold"><span id="catEditSaveText">Guardar</span></button>
       </div>
     </div>
 

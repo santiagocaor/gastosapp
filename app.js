@@ -426,7 +426,7 @@ function getCategorias() {
     });
   });
   Object.entries(state.data.customCategorias || {}).forEach(([macro, subs]) => {
-    if (!merged[macro]) return;
+    if (!merged[macro]) merged[macro] = { ...macroConf(macro), subcategorias: {} }; // macro-categoría nueva creada en la app
     Object.entries(subs).forEach(([sub, list]) => {
       const target = merged[macro].subcategorias[sub] || (merged[macro].subcategorias[sub] = []);
       list.forEach(c => { if (!target.includes(c)) target.push(c); });
@@ -543,6 +543,8 @@ class AppState {
     // Script v9: presupuesto por concepto ({ clave: límite } en presupuestoMoneda; clave = budgetKey)
     if (!d.presupuestosConcepto || typeof d.presupuestosConcepto !== 'object') d.presupuestosConcepto = {};
     if (typeof d.presupuestosConceptoEnHoja !== 'boolean') d.presupuestosConceptoEnHoja = false;
+    // Script v10: cambios del catálogo de gastos aún sin enviar, en orden ({ action, body })
+    if (!Array.isArray(d.pendingCatalogOps)) d.pendingCatalogOps = [];
     // Marcas que quedaron de ediciones hechas sin una hoja que las reciba
     if (!this.supportsConfig()) d.presupuestosPendientes = 0;
     if (!this.supportsAccounts()) d.cuentasPendientes = 0;
@@ -738,6 +740,22 @@ class AppState {
     return { spent, fuera };
   }
 
+  // v10: el catálogo de gastos se edita desde la app (sin Sheets, se edita solo en este dispositivo)
+  supportsCatalogEdit() {
+    return this.isFullSync() && this.data.sheetsVersion >= 10;
+  }
+
+  canEditCatalog() {
+    return !this.data.googleScriptUrl || this.supportsCatalogEdit();
+  }
+
+  queueCatalogOp(action, body) {
+    if (!this.supportsCatalogEdit()) return;
+    this.data.pendingCatalogOps.push({ action, body });
+    this.save();
+    this.pushConfigSoon();
+  }
+
   supportsConceptBudgets() {
     return this.isFullSync() && this.data.sheetsVersion >= 9;
   }
@@ -796,7 +814,8 @@ class AppState {
 
   configPendingCount() {
     if (!this.supportsConfig()) return 0;
-    return (this.data.presupuestosPendientes ? 1 : 0)
+    return this.data.pendingCatalogOps.length
+      + (this.data.presupuestosPendientes ? 1 : 0)
       + (this.supportsAccounts() && this.data.cuentasPendientes ? 1 : 0)
       + this.data.recurrentes.filter(t => t.synced === false).length
       + this.data.pendingRecDeletes.length;
@@ -867,6 +886,16 @@ class AppState {
 
   async pushConfigNow() {
     if (!this.supportsConfig()) return;
+    // Primero el catálogo: presupuestos y recurrentes ya usan los nombres nuevos
+    while (this.data.pendingCatalogOps.length && this.supportsCatalogEdit()) {
+      const op = this.data.pendingCatalogOps[0];
+      const r = await this.callSheets({ action: op.action, ...op.body });
+      if (r.network) return;
+      this.data.pendingCatalogOps.shift();
+      this.save();
+      // Rechazado por la hoja: se descarta (al sincronizar vuelve el catálogo de la hoja)
+      if (!r.ok) showToast(`La hoja no aplicó el cambio del catálogo: ${r.error || 'error desconocido'}`, 'error');
+    }
     const ids = [...this.data.pendingRecDeletes];
     if (ids.length) {
       const r = await this.callSheets({ action: 'deleteRecurring', ids });
@@ -1304,7 +1333,8 @@ class AppState {
         }
 
         // Script v6: catálogo de la hoja (BDGastos / BDIngresos)
-        if (remote.catalog && (remote.catalog.gasto || remote.catalog.ingreso)) {
+        // (si hay cambios del catálogo sin enviar, se conserva el de la app hasta enviarlos)
+        if (remote.catalog && (remote.catalog.gasto || remote.catalog.ingreso) && !this.data.pendingCatalogOps.length) {
           const prevCatalog = JSON.stringify(this.data.catalogoSheets && [this.data.catalogoSheets.gasto, this.data.catalogoSheets.ingreso]);
           this.data.catalogoSheets = { gasto: remote.catalog.gasto || null, ingreso: remote.catalog.ingreso || null, actualizado: Date.now() };
           // El formulario de registro no se redibuja con renderAll(): se actualiza si cambió el catálogo
@@ -1340,6 +1370,9 @@ class AppState {
             });
           this.data[key] = [...pending, ...fromSheet];
         });
+
+        // Renombres del catálogo aún sin enviar: los gastos traídos de la hoja conservan el nombre nuevo
+        this.data.pendingCatalogOps.forEach(o => { if (o.action === 'renameCatalog') renameGastosPath(o.body.from, o.body.to); });
 
         // Script v7: presupuestos y recurrentes compartidos (después de los movimientos, para
         // que los recurrentes ya registrados en otro dispositivo no se vuelvan a crear)
@@ -1425,7 +1458,9 @@ const ui = {
   converterOpen: false,
   taxOpen: false,
   mov: { q: '', type: 'all', cat: 'all', concept: 'all', period: 'mes' }, // filtros de la pestaña Movimientos
-  openAccount: null // cuenta desplegada en la pestaña Cuentas
+  openAccount: null, // cuenta desplegada en la pestaña Cuentas
+  catEdit: false,    // modo "Editar catálogo" en Presupuesto
+  catEditing: null   // { mode: 'rename' | 'move', path } en el modal de edición del catálogo
 };
 
 // Estado del formulario de registro
@@ -1642,6 +1677,14 @@ function initActions() {
         renderBudgetsView();
         break;
       case 'remove-concept': removeCustomConcept(d.macro, d.sub, d.concepto); break;
+      case 'toggle-cat-edit':
+        if (!ui.catEdit && catalogNotEditable()) break;
+        ui.catEdit = !ui.catEdit;
+        renderBudgetsView();
+        break;
+      case 'cat-rename': openCatalogEdit('rename', pathFromDataset(d)); break;
+      case 'cat-delete': startCatalogDelete(pathFromDataset(d)); break;
+      case 'cat-edit-save': saveCatalogEdit(); break;
       case 'use-concept': useConcept(d.macro, d.sub, d.concepto); break;
       case 'reset-budgets': resetBudgets(); break;
       case 'set-form-currency': setFormCurrency(d.currency); break;
@@ -2479,6 +2522,15 @@ function filteredSubcategories(macro, conf, q) {
   return subs.length ? subs : null;
 }
 
+// Botones de renombrar y eliminar (modo "Editar catálogo")
+function catalogEditButtons(attrs, label) {
+  if (!ui.catEdit) return '';
+  return `<span class="flex items-center shrink-0">
+      <button type="button" data-action="cat-rename" ${attrs} class="p-1 rounded-full text-on-surface-variant hover:text-primary hover:bg-surface-container" aria-label="Renombrar ${escapeHtml(label)}"><span class="material-symbols-outlined text-[16px] align-middle">edit</span></button>
+      <button type="button" data-action="cat-delete" ${attrs} class="p-1 rounded-full text-on-surface-variant hover:text-error hover:bg-error-container/40" aria-label="Eliminar ${escapeHtml(label)}"><span class="material-symbols-outlined text-[16px] align-middle">delete</span></button>
+    </span>`;
+}
+
 function conceptsBlock(macro, subs, conceptSpent = {}) {
   const m = escapeHtml(macro);
   const cur = displayCurrency() === 'CAD' ? 'CA$' : '$';
@@ -2497,7 +2549,10 @@ function conceptsBlock(macro, subs, conceptSpent = {}) {
     return `
     <div class="p-2.5 bg-surface-container-lowest rounded-lg shadow-xs space-y-1.5">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-body-md font-semibold text-on-surface min-w-0 truncate">${escapeHtml(sub)}</span>
+        <span class="flex items-center gap-0.5 min-w-0">
+          <span class="text-body-md font-semibold text-on-surface min-w-0 truncate">${escapeHtml(sub)}</span>
+          ${catalogEditButtons(`data-level="2" data-macro="${m}" data-sub="${escapeHtml(sub)}"`, sub)}
+        </span>
         ${head}
       </div>
       ${subLimit > 0 ? `
@@ -2515,7 +2570,7 @@ function conceptsBlock(macro, subs, conceptSpent = {}) {
             <div class="flex items-center justify-between gap-2">
               <span class="flex items-center gap-0.5 min-w-0 ${custom ? 'text-on-secondary-container' : 'text-on-surface'}">
                 <button type="button" data-action="use-concept" ${attrs} class="text-body-sm text-left truncate hover:text-primary" title="${escapeHtml(c)} · tocar para registrar">${escapeHtml(shortConcept(c))}</button>
-                ${custom ? `<button type="button" data-action="remove-concept" ${attrs} class="leading-none text-on-surface-variant hover:text-error shrink-0" aria-label="Quitar concepto"><span class="material-symbols-outlined text-[14px] align-middle">close</span></button>` : ''}
+                ${ui.catEdit ? catalogEditButtons(`data-level="3" ${attrs}`, c) : custom ? `<button type="button" data-action="remove-concept" ${attrs} class="leading-none text-on-surface-variant hover:text-error shrink-0" aria-label="Quitar concepto"><span class="material-symbols-outlined text-[14px] align-middle">close</span></button>` : ''}
               </span>
               <span class="relative shrink-0">
                 <span class="absolute left-2 top-1/2 -translate-y-1/2 text-outline text-[11px]">${cur}</span>
@@ -2562,9 +2617,12 @@ function removeCustomConcept(macro, sub, concepto) {
 function openCategoryModal() {
   const macroSel = document.getElementById('newCatMacro');
   if (macroSel) {
-    macroSel.innerHTML = macroList().map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
-    macroSel.value = form.macro;
+    macroSel.innerHTML = macroList().map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('')
+      + (state.canEditCatalog() ? '<option value="__new__">+ Nueva macro-categoría…</option>' : '');
+    macroSel.value = macroList().includes(form.macro) ? form.macro : macroList()[0];
   }
+  const macroName = document.getElementById('newCatMacroName');
+  if (macroName) macroName.value = '';
   updateCategorySubOptions();
   const subInput = document.getElementById('newCatSub');
   const conceptInput = document.getElementById('newCatConcept');
@@ -2576,22 +2634,44 @@ function openCategoryModal() {
 
 function updateCategorySubOptions() {
   const macro = document.getElementById('newCatMacro')?.value;
+  document.getElementById('newCatMacroNameBox')?.classList.toggle('hidden', macro !== '__new__');
   const list = document.getElementById('newCatSubList');
   if (!list || !macro) return;
   list.innerHTML = Object.keys(getCategorias()[macro]?.subcategorias || {}).map(s => `<option value="${escapeHtml(s)}"></option>`).join('');
 }
 
 function saveNewCategory() {
-  const macro = document.getElementById('newCatMacro')?.value;
-  const sub = (document.getElementById('newCatSub')?.value || '').trim().slice(0, 60);
+  const sel = document.getElementById('newCatMacro')?.value;
+  const isNewMacro = sel === '__new__';
+  let macro = isNewMacro ? (document.getElementById('newCatMacroName')?.value || '').trim().slice(0, 60) : sel;
+  let sub = (document.getElementById('newCatSub')?.value || '').trim().slice(0, 60);
   const concepto = (document.getElementById('newCatConcept')?.value || '').trim().slice(0, 80);
-  if (!getCategorias()[macro] || !sub || !concepto) {
+  if (isNewMacro && !macro) return showToast('Escribe el nombre de la macro-categoría', 'error');
+  // Si ya existe con otras mayúsculas, se usa la existente
+  macro = macroList().find(m => sameName(m, macro)) ?? macro;
+  if ((!isNewMacro && !getCategorias()[macro]) || !sub || !concepto) {
     showToast('Completa la subcategoría y el concepto', 'error');
     return;
   }
-  const existing = getCategorias()[macro].subcategorias[sub] || [];
+  sub = Object.keys(getCategorias()[macro]?.subcategorias || {}).find(x => sameName(x, sub)) ?? sub;
+  const existing = getCategorias()[macro]?.subcategorias[sub] || [];
   if (existing.some(c => normalizeText(c) === normalizeText(concepto))) {
     showToast('Ese concepto ya existe en esa subcategoría', 'error');
+    return;
+  }
+  if (state.supportsCatalogEdit()) {
+    // Script v10: queda en el catálogo de inmediato y se envía a BDGastos (o queda en cola sin conexión)
+    const cat = editableCatalog();
+    ((cat[macro] = cat[macro] || {})[sub] = cat[macro][sub] || []).push(concepto);
+    form.macro = macro;
+    form.sub = sub;
+    form.concepto = concepto;
+    ui.openAcc.add(macro);
+    state.queueCatalogOp('addCatalog', { type: 'gasto', macro, sub, concepto });
+    closeModal('categoryModal');
+    renderAll();
+    renderFormSelectors();
+    showToast(`Concepto "${concepto}" añadido a ${sub}${isNewMacro ? ` (nueva macro-categoría ${macro})` : ''}`);
     return;
   }
   // Se guarda en la app de inmediato; con el script v6 también se agrega a BDGastos
@@ -2639,11 +2719,249 @@ function removeLocalConcept(macro, sub, concepto) {
 }
 
 // --------------------------------------------------------
+// Editar el catálogo de gastos (script v10; sin Sheets, solo en este dispositivo)
+// Una ruta es [macro], [macro, sub] o [macro, sub, concepto]. Renombrar a un nombre que ya
+// existe combina los dos; así "eliminar moviendo los gastos a otro" es renombrar al destino.
+// --------------------------------------------------------
+const CATALOG_LEVELS = ['macro-categoría', 'subcategoría', 'concepto'];
+
+function sameName(a, b) {
+  return String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+}
+
+// ¿La ruta [m, s, c] empieza por `path`? (sin distinguir mayúsculas, como el script)
+function pathMatches(vals, path) {
+  return path.every((p, i) => sameName(vals[i], p));
+}
+
+function pathLabel(path) {
+  return path.map((p, i) => (i === 2 ? shortConcept(p) : p)).join(' › ');
+}
+
+// Catálogo base editable: el de la hoja, o (sin hoja) una copia del de la app
+function editableCatalog() {
+  const sc = state.data.catalogoSheets || (state.data.catalogoSheets = { gasto: null, ingreso: null });
+  if (!sc.gasto || !Object.keys(sc.gasto).length) sc.gasto = JSON.parse(JSON.stringify(baseGastoCatalog()));
+  return sc.gasto;
+}
+
+// { macro: { sub: [conceptos] } } → misma forma con el prefijo `from` cambiado por `to` (sin repetidos).
+// Con to = null quita lo que empiece por `from`.
+function mapCatalog(map, from, to) {
+  const out = {};
+  Object.entries(map || {}).forEach(([m, subs]) => Object.entries(subs || {}).forEach(([sb, list]) => {
+    (list || []).forEach(c => {
+      let t = [m, sb, c];
+      if (pathMatches(t, from)) {
+        if (!to) return;
+        t = [...to, ...t.slice(from.length)];
+      }
+      // Si ya existe con otras mayúsculas, se usa el nombre existente
+      const mk = Object.keys(out).find(k => sameName(k, t[0])) ?? t[0];
+      const subsOut = out[mk] || (out[mk] = {});
+      const sk = Object.keys(subsOut).find(k => sameName(k, t[1])) ?? t[1];
+      const target = subsOut[sk] || (subsOut[sk] = []);
+      if (!target.some(x => sameName(x, t[2]))) target.push(t[2]);
+    });
+  }));
+  return out;
+}
+
+// Gastos y recurrentes que usan la ruta
+function catalogUsage(path) {
+  const gastos = state.data.gastos.filter(g => pathMatches([g.macroCategoria, g.subcategoria, g.concepto], path)).length;
+  const recurrentes = state.data.recurrentes.filter(t => t.type === 'gasto' && pathMatches([t.datos.macroCategoria, t.datos.subcategoria, t.datos.concepto], path)).length;
+  return { gastos, recurrentes, total: gastos + recurrentes };
+}
+
+// Límites (generales y por concepto) con el prefijo cambiado; al combinar, se suman. to = null los quita.
+function mapBudgets(from, to) {
+  const round = v => (state.data.presupuestoMoneda === 'CAD' ? Math.round(v * 100) / 100 : Math.round(v));
+  let changed = false;
+  if (from.length === 1) {
+    const p = state.data.presupuestos;
+    Object.keys(p).filter(k => sameName(k, from[0])).forEach(k => {
+      const v = Number(p[k]) || 0;
+      delete p[k];
+      changed = true;
+      if (!to) return;
+      const nk = Object.keys(p).find(x => sameName(x, to[0])) ?? to[0];
+      p[nk] = round((Number(p[nk]) || 0) + v);
+    });
+  }
+  const pc = {};
+  Object.entries(state.data.presupuestosConcepto).forEach(([k, v]) => {
+    let t = JSON.parse(k);
+    if (pathMatches(t, from)) {
+      changed = true;
+      if (!to) return;
+      t = [...to, ...t.slice(from.length)];
+    }
+    const nk = budgetKey(...t);
+    pc[nk] = pc[nk] === undefined ? Number(v) : round(Number(pc[nk]) + Number(v));
+  });
+  state.data.presupuestosConcepto = pc;
+  return changed;
+}
+
+function renameGastosPath(from, to) {
+  state.data.gastos.forEach(g => {
+    const vals = [g.macroCategoria, g.subcategoria, g.concepto];
+    if (!pathMatches(vals, from)) return;
+    const t = [...to, ...vals.slice(from.length)];
+    [g.macroCategoria, g.subcategoria, g.concepto] = t;
+  });
+}
+
+function renameCatalogPath(from, to) {
+  const re = vals => (pathMatches(vals, from) ? [...to, ...vals.slice(from.length)] : null);
+  const sc = editableCatalog();
+  state.data.catalogoSheets.gasto = mapCatalog(sc, from, to);
+  state.data.customCategorias = mapCatalog(state.data.customCategorias, from, to);
+  // Gastos: en la hoja los cambia el script; aquí se cambian igual (los pendientes se envían con el nombre nuevo)
+  renameGastosPath(from, to);
+  state.data.recurrentes.filter(t => t.type === 'gasto').forEach(tpl => {
+    const d = tpl.datos;
+    const t = re([d.macroCategoria, d.subcategoria, d.concepto]);
+    if (!t) return;
+    [d.macroCategoria, d.subcategoria, d.concepto] = [t[0], t[1] ?? d.subcategoria, t[2] ?? d.concepto];
+    state.markRecurringDirty(tpl);
+  });
+  const budgetsChanged = mapBudgets(from, to);
+  if (from.length === 1) {
+    if (ui.openAcc.delete(from[0])) ui.openAcc.add(to[0]);
+    if (sameName(conceptTrend.macro, from[0])) conceptTrend.macro = to[0];
+  }
+  state.queueCatalogOp('renameCatalog', { from, to });
+  if (budgetsChanged) state.markBudgetsDirty();
+  else state.save();
+}
+
+function deleteCatalogPath(from) {
+  state.data.catalogoSheets.gasto = mapCatalog(editableCatalog(), from, null);
+  state.data.customCategorias = mapCatalog(state.data.customCategorias, from, null);
+  const budgetsChanged = mapBudgets(from, null);
+  if (from.length === 1) ui.openAcc.delete(from[0]);
+  state.queueCatalogOp('deleteCatalog', { from });
+  if (budgetsChanged) state.markBudgetsDirty();
+  else state.save();
+}
+
+function catalogNotEditable() {
+  if (state.canEditCatalog()) return false;
+  showToast(state.data.sheetsProtocol === 2
+    ? 'Actualiza el Apps Script a la v10 (apps-script/Code.gs) para editar el catálogo desde la app'
+    : 'Con este script el catálogo solo se edita en la hoja (BDGastos)', 'error');
+  return true;
+}
+
+function pathFromDataset(d) {
+  return [d.macro, d.sub, d.concepto].slice(0, Number(d.level));
+}
+
+// Hermanos (mismo nivel y mismo padre) de una ruta
+function catalogSiblings(path) {
+  const cats = getCategorias();
+  if (path.length === 1) return Object.keys(cats);
+  if (path.length === 2) return Object.keys(cats[path[0]]?.subcategorias || {});
+  return cats[path[0]]?.subcategorias[path[1]] || [];
+}
+
+// Destinos posibles al eliminar moviendo: rutas del mismo nivel, salvo la propia
+function catalogTargets(path) {
+  const cats = getCategorias();
+  const out = [];
+  Object.entries(cats).forEach(([m, conf]) => {
+    if (path.length === 1) { out.push({ group: '', path: [m] }); return; }
+    Object.entries(conf.subcategorias).forEach(([sb, list]) => {
+      if (path.length === 2) out.push({ group: m, path: [m, sb] });
+      else list.forEach(c => out.push({ group: `${m} › ${sb}`, path: [m, sb, c] }));
+    });
+  });
+  return out.filter(t => !pathMatches(t.path, path) || t.path.length !== path.length);
+}
+
+function openCatalogEdit(mode, path) {
+  if (catalogNotEditable()) return;
+  const level = CATALOG_LEVELS[path.length - 1];
+  const name = path[path.length - 1];
+  ui.catEditing = { mode, path };
+  const nameInput = document.getElementById('catEditName');
+  const target = document.getElementById('catEditTarget');
+  setText('catEditTitle', mode === 'rename' ? `Renombrar ${level}` : `Eliminar ${level}`);
+  document.getElementById('catEditNameBox')?.classList.toggle('hidden', mode !== 'rename');
+  document.getElementById('catEditTargetBox')?.classList.toggle('hidden', mode !== 'move');
+  if (mode === 'rename') {
+    if (nameInput) nameInput.value = name;
+    setText('catEditText', `«${pathLabel(path)}». También cambian los gastos ya registrados, sus límites y los recurrentes${state.supportsCatalogEdit() ? ', en la app y en la hoja' : ''}. Si escribes un nombre que ya existe, se combinan.`);
+  } else {
+    const u = catalogUsage(path);
+    const parts = [];
+    if (u.gastos) parts.push(`${u.gastos} gasto${u.gastos === 1 ? '' : 's'}`);
+    if (u.recurrentes) parts.push(`${u.recurrentes} recurrente${u.recurrentes === 1 ? '' : 's'}`);
+    setText('catEditText', `«${pathLabel(path)}» tiene ${parts.join(' y ')}. Elige a dónde moverlos${path.length < 3 ? ` (sus ${path.length === 1 ? 'subcategorías y conceptos' : 'conceptos'} pasan al destino)` : ''}; después se elimina.`);
+    if (target) {
+      const groups = {};
+      catalogTargets(path).forEach(t => (groups[t.group] = groups[t.group] || []).push(t));
+      target.innerHTML = Object.entries(groups).map(([g, list]) => {
+        const opts = list.map(t => `<option value="${escapeHtml(JSON.stringify(t.path))}">${escapeHtml(path.length === 3 ? shortConcept(t.path[2]) : t.path[t.path.length - 1])}</option>`).join('');
+        return g ? `<optgroup label="${escapeHtml(g)}">${opts}</optgroup>` : opts;
+      }).join('');
+    }
+  }
+  setText('catEditSaveText', mode === 'rename' ? 'Renombrar' : 'Mover y eliminar');
+  openModal('catalogEditModal');
+  if (mode === 'rename') setTimeout(() => { nameInput?.focus(); nameInput?.select(); }, 100);
+}
+
+function startCatalogDelete(path) {
+  if (catalogNotEditable()) return;
+  if (path.length === 1 && macroList().length <= 1) return showToast('Debe quedar al menos una macro-categoría', 'error');
+  if (catalogUsage(path).total > 0) {
+    if (!catalogTargets(path).length) return showToast('No hay otro destino al cual mover sus gastos', 'error');
+    openCatalogEdit('move', path);
+    return;
+  }
+  const children = path.length === 1 ? ' con todas sus subcategorías y conceptos' : path.length === 2 ? ' con todos sus conceptos' : '';
+  if (!confirm(`¿Eliminar ${CATALOG_LEVELS[path.length - 1]} «${pathLabel(path)}»${children}? No tiene gastos registrados. Sus límites de presupuesto también se quitan.`)) return;
+  deleteCatalogPath(path);
+  renderAll();
+  renderFormSelectors();
+  showToast(`«${pathLabel(path)}» eliminado`);
+}
+
+function saveCatalogEdit() {
+  const ed = ui.catEditing;
+  if (!ed) return;
+  const { mode, path } = ed;
+  let to;
+  if (mode === 'rename') {
+    const name = (document.getElementById('catEditName')?.value || '').trim().slice(0, path.length === 3 ? 80 : 60);
+    if (!name) return showToast('Escribe el nombre', 'error');
+    if (name === path[path.length - 1]) { closeModal('catalogEditModal'); return; }
+    const existing = catalogSiblings(path).find(x => sameName(x, name) && !sameName(x, path[path.length - 1]));
+    if (existing && !confirm(`Ya existe «${existing}». ¿Combinar «${path[path.length - 1]}» con «${existing}»?`)) return;
+    to = [...path.slice(0, -1), existing ?? name];
+  } else {
+    try { to = JSON.parse(document.getElementById('catEditTarget')?.value || 'null'); } catch (e) { to = null; }
+    if (!Array.isArray(to) || to.length !== path.length) return showToast('Elige el destino', 'error');
+  }
+  renameCatalogPath(path, to);
+  ui.catEditing = null;
+  closeModal('catalogEditModal');
+  renderAll();
+  renderFormSelectors();
+  showToast(mode === 'rename' ? `Renombrado a «${pathLabel(to)}»` : `Movido a «${pathLabel(to)}» y eliminado «${pathLabel(path)}»`);
+}
+
+// --------------------------------------------------------
 // Presupuestos
 // --------------------------------------------------------
 function renderBudgetsView() {
   const container = document.getElementById('budgetList');
   if (!container) return;
+  setText('catEditToggleText', ui.catEdit ? 'Listo' : 'Editar catálogo');
+  document.getElementById('catEditHint')?.classList.toggle('hidden', !ui.catEdit);
 
   const key = ui.viewMonth;
   const b = budgetSummary(key);
@@ -2676,7 +2994,7 @@ function renderBudgetsView() {
     const conf = categorias[macro];
     const subs = filteredSubcategories(macro, conf, q);
     if (!subs) return '';
-    const isOpen = q ? true : ui.openAcc.has(macro);
+    const isOpen = q || ui.catEdit ? true : ui.openAcc.has(macro);
     const limit = state.budgetCOP(macro);
     const spent = macroTotals[macro] || 0;
     const pctRaw = limit > 0 ? (spent / limit) * 100 : 0;
@@ -2708,7 +3026,7 @@ function renderBudgetsView() {
               <span class="material-symbols-outlined text-[22px]">${conf.icon}</span>
             </div>
             <div class="min-w-0">
-              <p class="text-body-md font-bold text-on-surface truncate">${m}</p>
+              <p class="flex items-center gap-0.5 min-w-0"><span class="text-body-md font-bold text-on-surface truncate">${m}</span>${catalogEditButtons(`data-level="1" data-macro="${m}"`, macro)}</p>
               <p class="text-body-sm ${statusClass} truncate">${escapeHtml(status)}</p>
             </div>
           </div>
@@ -3233,11 +3551,13 @@ function computeAlerts() {
   if (pending - rejected.length > 0 && state.data.googleScriptUrl) {
     alerts.push({ level: 'info', icon: 'cloud_off', title: 'Cambios sin sincronizar', text: `${pending - rejected.length} cambio(s) aún no llegan a Google Sheets. Se reintentará al recuperar la conexión.` });
   }
-  if (state.isFullSync() && state.data.sheetsVersion === 8) {
-    alerts.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v9)', text: 'Con la nueva versión de apps-script/Code.gs, los límites por concepto se guardan en la pestaña Presupuestos de la hoja y son los mismos en los dos celulares. Hoy solo están en este.' });
+  if (state.isFullSync() && (state.data.sheetsVersion === 8 || state.data.sheetsVersion === 9)) {
+    alerts.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v10)', text: state.data.sheetsVersion === 8
+      ? 'Con la nueva versión de apps-script/Code.gs, los límites por concepto se guardan en la pestaña Presupuestos de la hoja (hoy solo están en este celular) y puedes crear, renombrar y eliminar macro-categorías, subcategorías y conceptos desde la app.'
+      : 'Con la nueva versión de apps-script/Code.gs puedes crear, renombrar y eliminar macro-categorías, subcategorías y conceptos de gastos desde la app (Presupuesto → Editar catálogo).' });
   }
   if (state.isFullSync() && state.data.sheetsVersion > 0 && state.data.sheetsVersion < 8) {
-    alerts.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v9)', text: state.data.sheetsVersion < 6
+    alerts.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v10)', text: state.data.sheetsVersion < 6
       ? 'La nueva versión de apps-script/Code.gs funciona con Tablas de Google Sheets, lee tus categorías de BDGastos/BDIngresos, comparte presupuestos y recurrentes, y guarda tus cuentas, saldos y transferencias en la hoja.'
       : state.data.sheetsVersion < 7
         ? 'Con la nueva versión de apps-script/Code.gs, tus presupuestos, recurrentes, cuentas y transferencias se guardan en la hoja y son los mismos en todos tus dispositivos.'
@@ -3972,6 +4292,7 @@ function initModals() {
   document.getElementById('btnNewCategory')?.addEventListener('click', openCategoryModal);
   document.getElementById('newCatMacro')?.addEventListener('change', updateCategorySubOptions);
   document.getElementById('saveCategoryBtn')?.addEventListener('click', saveNewCategory);
+  document.getElementById('catEditName')?.addEventListener('keydown', e => { if (e.key === 'Enter') saveCatalogEdit(); });
 }
 
 window.openSheetsConfigModal = () => openModal('sheetsConfigModal');
