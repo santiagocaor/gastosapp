@@ -2360,7 +2360,7 @@ function accountRowsHtml(acc) {
         ${badge}
         <span class="flex flex-col min-w-0">
           <span class="text-body-md font-semibold text-on-surface truncate">${escapeHtml(accountShortName(acc.nombre))}</span>
-          <span class="text-[11px] text-on-surface-variant truncate">${t.label}${acc.titular ? ` · ${escapeHtml(acc.titular)}` : ''} · ${movs.length} mov.</span>${ajusteChip}
+          <span class="text-[11px] text-on-surface-variant truncate">${t.label} · ${movs.length} mov.</span>${ajusteChip}
         </span>
       </span>
       <span class="flex items-center gap-1 shrink-0">
@@ -2443,20 +2443,32 @@ function renderAccountsView() {
   setText('accDeuda', formatCurrency(deuda, 'CAD'));
   setText('accNeto', formatCurrency(neto, 'CAD'));
 
-  // Dos bloques: débito y efectivo (lo disponible) y tarjetas de crédito (lo que se debe).
-  // Dentro de cada bloque, ordenadas por titular (las compartidas, como Efectivo, al final).
-  const byOwner = (a, b) => (a.titular ? 0 : 1) - (b.titular ? 0 : 1) || String(a.titular).localeCompare(String(b.titular)) || accounts.indexOf(a) - accounts.indexOf(b);
-  const blocks = [
-    { title: 'Débito y efectivo', icon: 'account_balance', accs: accounts.filter(a => a.tipo !== 'credito').sort(byOwner), label: 'Disponible', total: disponible, bad: disponible < 0 },
-    { title: 'Tarjetas de crédito', icon: 'credit_card', accs: accounts.filter(a => a.tipo === 'credito').sort(byOwner), label: deuda < 0 ? 'A favor' : 'Deuda', total: Math.abs(deuda), bad: deuda > 0.004 }
-  ].filter(b => b.accs.length);
+  // Un bloque por persona (Lina, Santiago…) y al final las compartidas, como Efectivo.
+  // Dentro de cada bloque, primero débito y efectivo, después las tarjetas de crédito.
+  const owners = [...new Set(accounts.map(a => a.titular).filter(Boolean))].sort((x, y) => x.localeCompare(y));
+  const blocks = [...owners.map(o => ({ title: o, accs: accounts.filter(a => a.titular === o) })),
+    { title: 'Compartidas', shared: true, accs: accounts.filter(a => !a.titular) }]
+    .filter(b => b.accs.length)
+    .map(b => {
+      const accs = [...b.accs].sort((x, y) => (x.tipo === 'credito') - (y.tipo === 'credito') || accounts.indexOf(x) - accounts.indexOf(y));
+      let disp = 0, debt = 0;
+      accs.forEach(a => { const v = state.accountBalance(a.nombre); if (a.tipo === 'credito') debt += v; else disp += v; });
+      return { ...b, accs, disp, debt, neto: disp - debt, hasCredit: accs.some(a => a.tipo === 'credito') };
+    });
+  const money = v => `${v < -0.004 ? '−' : ''}${formatCurrency(Math.abs(v), 'CAD')}`;
   list.innerHTML = blocks.map(b => `
       <div class="space-y-2">
-        <div class="flex items-center justify-between px-1 pt-1">
-          <span class="flex items-center gap-1.5 text-label-lg font-bold text-on-surface">
-            <span class="material-symbols-outlined text-[18px] text-secondary">${b.icon}</span>${b.title}
+        <div class="flex items-center justify-between gap-2 px-1 pt-1">
+          <span class="flex items-center gap-2 min-w-0">
+            <span class="w-7 h-7 rounded-full ${b.shared ? 'bg-secondary-container/60 text-secondary' : 'bg-primary-container text-on-primary'} flex items-center justify-center shrink-0 text-[13px] font-bold">
+              ${b.shared ? '<span class="material-symbols-outlined text-[16px]">group</span>' : escapeHtml(b.title.charAt(0).toUpperCase())}
+            </span>
+            <span class="text-label-lg font-bold text-on-surface truncate">${escapeHtml(b.title)}</span>
           </span>
-          <span class="text-label-md font-semibold ${b.bad ? 'text-error' : 'text-secondary'}">${b.label} ${b.total < 0 ? '-' : ''}${formatCurrency(Math.abs(b.total), 'CAD')}</span>
+          <span class="flex flex-col items-end leading-tight shrink-0">
+            <span class="text-label-md font-bold ${b.neto < -0.004 ? 'text-error' : 'text-secondary'}">${money(b.neto)}</span>
+            ${b.hasCredit ? `<span class="text-[11px] text-on-surface-variant">Disponible ${money(b.disp)} · Deuda ${money(b.debt)}</span>` : ''}
+          </span>
         </div>
         ${b.accs.map(accountRowsHtml).join('')}
       </div>`).join('');
