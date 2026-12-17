@@ -631,9 +631,51 @@ class AppState {
     return { disponible: r(disponible), deuda: r(deuda), neto: r(disponible - deuda) };
   }
 
-  // Gastos e ingresos sin cuenta (registrados antes de las cuentas): no cuentan en los saldos
-  movementsWithoutAccount() {
-    return this.data.gastos.filter(g => !g.cuenta).length + this.data.ingresos.filter(i => !i.cuenta).length;
+  // Cuadre: de "ingresos − gastos" (todo el historial, en CAD) al saldo neto de las cuentas.
+  // Cada movimiento queda en una sola fila: contado en una cuenta activa, sin cuenta, en una
+  // cuenta inactiva o que no existe, o anterior a la fecha del saldo inicial de su cuenta.
+  accountsReconcile() {
+    const r = n => Math.round(n * 100) / 100;
+    const rows = { total: 0, sinCuenta: 0, otraCuenta: 0, antes: 0, saldos: 0, ajustes: 0, transf: 0 };
+    const counts = { sinCuenta: 0, otraCuenta: 0, antes: 0, ajustes: 0, transf: 0 };
+    const where = (nombre, fecha) => {
+      if (!normalizeText(nombre).trim()) return 'sinCuenta';
+      const acc = this.account(nombre);
+      if (!acc || acc.activa === false) return 'otraCuenta';
+      if (isIsoDate(acc.fecha) && String(fecha || '') < acc.fecha) return 'antes';
+      return 'ok';
+    };
+    const mov = (item, sign) => {
+      const v = sign * itemCAD(item);
+      rows.total += v;
+      const w = where(item.cuenta, item.fecha);
+      if (w !== 'ok') { rows[w] -= v; counts[w] += 1; }
+    };
+    this.data.gastos.forEach(g => mov(g, -1));
+    this.data.ingresos.forEach(i => mov(i, 1));
+    this.accounts().forEach(a => { rows.saldos += (a.tipo === 'credito' ? -1 : 1) * Number(a.saldo || 0); });
+    // Transferencias: entre dos cuentas contadas se compensan; los ajustes y las que tocan una
+    // cuenta fuera del cálculo sí cambian el total
+    this.data.transferencias.forEach(t => {
+      const v = itemCAD(t);
+      const net = (where(t.cuentaDestino, t.fecha) === 'ok' ? v : 0) - (where(t.cuentaOrigen, t.fecha) === 'ok' ? v : 0);
+      if (Math.abs(net) < 0.005) return;
+      const k = t.cuentaOrigen === AJUSTE_SALDO || t.cuentaDestino === AJUSTE_SALDO ? 'ajustes' : 'transf';
+      rows[k] += net;
+      counts[k] += 1;
+    });
+    Object.keys(rows).forEach(k => { rows[k] = r(rows[k]); });
+    return { rows, counts, neto: this.accountsTotals().neto };
+  }
+
+  // Movimientos que no entran en ningún saldo: sin cuenta, o con una cuenta inactiva o que ya no existe
+  movementsOutsideAccounts() {
+    const c = { sinCuenta: 0, otraCuenta: 0 };
+    [...this.data.gastos, ...this.data.ingresos].forEach(m => {
+      if (!normalizeText(m.cuenta).trim()) c.sinCuenta += 1;
+      else { const a = this.account(m.cuenta); if (!a || a.activa === false) c.otraCuenta += 1; }
+    });
+    return c;
   }
 
   // Saldo en CAD: lo disponible en débito/efectivo, lo que se debe en crédito
@@ -1840,11 +1882,12 @@ function updateBalance() {
     balEl.textContent = formatCurrency(state.accountsTotals().neto, 'CAD');
     if (eye) eye.textContent = 'visibility';
   }
-  const sinCuenta = state.movementsWithoutAccount();
+  const out = state.movementsOutsideAccounts();
+  const nOut = out.sinCuenta + out.otraCuenta;
   const note = document.getElementById('balanceNote');
   if (note) {
-    note.textContent = sinCuenta > 0 ? `${sinCuenta} movimiento${sinCuenta === 1 ? '' : 's'} sin cuenta no se incluye${sinCuenta === 1 ? '' : 'n'}` : '';
-    note.classList.toggle('hidden', sinCuenta === 0);
+    note.textContent = nOut > 0 ? `${nOut} movimiento${nOut === 1 ? '' : 's'} sin una cuenta activa no se incluye${nOut === 1 ? '' : 'n'}` : '';
+    note.classList.toggle('hidden', nOut === 0);
   }
 }
 
@@ -2379,14 +2422,47 @@ function renderAccountsView() {
         ${b.accs.map(accountRowsHtml).join('')}
       </div>`).join('');
 
-  const sinCuenta = state.movementsWithoutAccount();
+  const out = state.movementsOutsideAccounts();
   const note = document.getElementById('accNote');
   if (note) {
     const parts = [];
-    if (sinCuenta > 0) parts.push(`${sinCuenta} movimiento${sinCuenta === 1 ? '' : 's'} sin cuenta no se incluye${sinCuenta === 1 ? '' : 'n'} en los saldos (edítalo${sinCuenta === 1 ? '' : 's'} en Movimientos para elegirla).`);
+    const pl = n => (n === 1 ? '' : 's');
+    if (out.sinCuenta > 0) parts.push(`${out.sinCuenta} movimiento${pl(out.sinCuenta)} sin cuenta no se incluye${out.sinCuenta === 1 ? '' : 'n'} en los saldos (edítalo${pl(out.sinCuenta)} en Movimientos para elegirla).`);
+    if (out.otraCuenta > 0) parts.push(`${out.otraCuenta} movimiento${pl(out.otraCuenta)} tiene${out.otraCuenta === 1 ? '' : 'n'} una cuenta inactiva o que ya no existe y no se incluye${out.otraCuenta === 1 ? '' : 'n'} en los saldos.`);
     note.innerHTML = parts.map(p => `<p>${escapeHtml(p)}</p>`).join('');
     note.classList.toggle('hidden', parts.length === 0);
   }
+  renderAccountsReconcile();
+}
+
+// "¿Por qué no es igual a ingresos − gastos?": del total de ingresos − gastos al saldo neto, fila por fila
+function renderAccountsReconcile() {
+  const box = document.getElementById('accReconcileRows');
+  if (!box) return;
+  const { rows, counts, neto } = state.accountsReconcile();
+  const n = k => (counts[k] ? ` (${counts[k]})` : '');
+  const lines = [
+    ['Ingresos − gastos de todo el historial', rows.total, true],
+    [`Movimientos sin cuenta${n('sinCuenta')}`, rows.sinCuenta],
+    [`En cuentas inactivas o que ya no existen${n('otraCuenta')}`, rows.otraCuenta],
+    [`Antes de la fecha del saldo inicial${n('antes')} · ya están en ese saldo`, rows.antes],
+    ['Saldos iniciales (las deudas restan)', rows.saldos],
+    [`Ajustes de saldo${n('ajustes')}`, rows.ajustes],
+    [`Transferencias con cuentas fuera del cálculo${n('transf')}`, rows.transf]
+  ].filter(([, v, always]) => always || Math.abs(v) >= 0.005);
+  const sum = lines.reduce((a, [, v]) => a + v, 0);
+  const diff = Math.round((neto - sum) * 100) / 100;
+  if (Math.abs(diff) >= 0.005) lines.push(['Redondeo', diff]);
+  const money = v => `${v < 0 ? '−' : '+'} ${formatCurrency(Math.abs(v), 'CAD')}`;
+  box.innerHTML = lines.map(([label, v], i) => `
+      <div class="flex items-start justify-between gap-3">
+        <span class="text-on-surface-variant">${escapeHtml(label)}</span>
+        <span class="font-semibold whitespace-nowrap ${i === 0 ? 'text-on-surface' : v < 0 ? 'text-error' : 'text-secondary'}">${i === 0 ? (v < 0 ? '−' : '') + formatCurrency(Math.abs(v), 'CAD') : money(v)}</span>
+      </div>`).join('') + `
+      <div class="flex items-start justify-between gap-3 border-t border-outline-variant pt-2 font-bold text-on-surface">
+        <span>Saldo en cuentas</span>
+        <span class="whitespace-nowrap">${neto < 0 ? '−' : ''}${formatCurrency(Math.abs(neto), 'CAD')}</span>
+      </div>`;
 }
 
 function saveAccountStart(nombre) {

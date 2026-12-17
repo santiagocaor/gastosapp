@@ -801,6 +801,13 @@
         </div>
 
         <div id="accNote" class="hidden p-3 rounded-xl bg-surface-container text-[12px] text-on-surface-variant space-y-1"></div>
+        <details class="group bg-surface-container-lowest rounded-xl shadow-xs">
+          <summary class="flex items-center justify-between gap-2 p-3 cursor-pointer list-none text-label-lg font-semibold text-on-surface [&::-webkit-details-marker]:hidden">
+            <span class="flex items-center gap-1.5"><span class="material-symbols-outlined text-[18px] text-secondary">help</span>¿Por qué no es igual a ingresos − gastos?</span>
+            <span class="material-symbols-outlined text-[20px] text-outline transition-transform group-open:rotate-180">expand_more</span>
+          </summary>
+          <div id="accReconcileRows" class="px-3 pb-3 space-y-2 text-[12px]"></div>
+        </details>
         <div id="accountsList" class="space-y-space-md"></div>
       </section>
 
