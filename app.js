@@ -453,8 +453,15 @@ function periodRange(period, monthKey) {
   const today = localISODate();
 
   if (period === 'semana') {
-    const start = addDays(today, -6);
-    return { start, end: addDays(today, 1), prevStart: addDays(start, -7), prevEnd: start, days: 7, label: 'Últimos 7 días', prevLabel: 'los 7 días anteriores' };
+    const back = 7 * (ui.statsWeek || 0);
+    const start = addDays(today, -6 - back);
+    const end = addDays(today, 1 - back);
+    const fmt = f => new Date(f + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }).replace('.', '');
+    return {
+      start, end, prevStart: addDays(start, -7), prevEnd: start, days: 7,
+      label: back ? `${fmt(start)} – ${fmt(addDays(end, -1))}` : 'Últimos 7 días',
+      prevLabel: 'la semana anterior', isLatest: !back
+    };
   }
 
   if (period === 'anio') {
@@ -466,13 +473,13 @@ function periodRange(period, monthKey) {
     const fullDays = daysBetween(start, end);
     const days = isCurrent ? daysBetween(start, today) + 1 : (start > today ? 0 : fullDays);
     const prevEnd = isCurrent ? addDays(prevStart, days) : start;
-    return { start, end, prevStart, prevEnd, days, label: `Año ${y}`, prevLabel: isCurrent ? `el mismo periodo de ${y - 1}` : `${y - 1}` };
+    return { start, end, prevStart, prevEnd, days, label: `Año ${y}`, prevLabel: isCurrent ? `${y - 1} a la misma fecha` : `${y - 1}`, isLatest: isCurrent };
   }
 
   if (period === 'total') {
     const fechas = [...state.data.gastos, ...state.data.ingresos].map(m => m.fecha).filter(isIsoDate).sort();
     const first = fechas[0] || today;
-    return { start: null, end: null, days: Math.max(1, daysBetween(first, today) + 1), label: 'Todo el historial' };
+    return { start: null, end: null, days: Math.max(1, daysBetween(first, today) + 1), label: 'Todo el historial', isLatest: true };
   }
 
   // Mes
@@ -485,8 +492,8 @@ function periodRange(period, monthKey) {
   const prevEnd = isCurrent ? (addDays(prevStart, days) < start ? addDays(prevStart, days) : start) : start;
   return {
     start, end, prevStart, prevEnd, days,
-    label: monthLabel(monthKey, true),
-    prevLabel: isCurrent ? 'el mismo periodo del mes pasado' : monthLabel(shiftMonth(monthKey, -1)).toLowerCase()
+    label: monthLabel(monthKey, true), isLatest: isCurrent,
+    prevLabel: (isCurrent ? 'los mismos días de ' : '') + monthLabel(shiftMonth(monthKey, -1)).toLowerCase()
   };
 }
 
@@ -1463,6 +1470,8 @@ const state = new AppState();
 const ui = {
   viewMonth: currentMonthKey(),
   statsPeriod: 'mes',
+  statsWeek: 0,        // semanas hacia atrás en Estadísticas → Semana
+  statsDonutMacro: '', // macro-categoría abierta en el donut ('' = todas)
   openAcc: new Set(),
   categorySearch: '',
   converterOpen: false,
@@ -1679,6 +1688,12 @@ function initActions() {
         break;
       case 'stats-period':
         ui.statsPeriod = d.period;
+        ui.statsWeek = 0;
+        renderStatisticsView();
+        break;
+      case 'stats-shift': shiftStatsPeriod(Number(d.dir)); break;
+      case 'stats-donut':
+        ui.statsDonutMacro = d.macro || '';
         renderStatisticsView();
         break;
       case 'toggle-acc':
@@ -3145,7 +3160,25 @@ function renderStatisticsView() {
     btn.setAttribute('aria-pressed', active);
   });
 
-  setText('statMonthLabel', r.label);
+  // Navegación ‹ periodo ›
+  setText('statPeriodLabel', period === 'mes' ? `${capitalize(monthLabel(ui.viewMonth))} ${ui.viewMonth.slice(0, 4)}` : period === 'anio' ? ui.viewMonth.slice(0, 4) : r.label);
+  const prevBtn = document.getElementById('statPrev');
+  const nextBtn = document.getElementById('statNext');
+  [prevBtn, nextBtn].forEach(b => b?.classList.toggle('invisible', period === 'total'));
+  if (nextBtn) {
+    nextBtn.disabled = !!r.isLatest;
+    nextBtn.classList.toggle('opacity-30', !!r.isLatest);
+  }
+  // ‹ se detiene en el primer registro
+  const first = firstDataMonth();
+  const atFirst = period === 'mes' ? ui.viewMonth <= first
+    : period === 'anio' ? ui.viewMonth.slice(0, 4) <= first.slice(0, 4)
+    : period === 'semana' ? r.start.slice(0, 7) < first : true;
+  if (prevBtn) {
+    prevBtn.disabled = atFirst;
+    prevBtn.classList.toggle('opacity-30', atFirst);
+  }
+
   setText('statTotalExpense', state.formatMoney(totalGastos));
   setText('statIncome', state.formatMoney(totalIngresos));
   const net = totalIngresos - totalGastos;
@@ -3155,7 +3188,7 @@ function renderStatisticsView() {
     netEl.classList.toggle('text-error-container', net < 0);
     netEl.classList.toggle('text-secondary-fixed', net >= 0);
   }
-  setText('statDailyPace', `${state.formatMoney(r.days > 0 ? totalGastos / r.days : 0)} / día`);
+  setText('statDailyPace', state.formatMoney(r.days > 0 ? totalGastos / r.days : 0));
 
   // Comparación con el periodo anterior equivalente
   const cmp = document.getElementById('statComparison');
@@ -3173,150 +3206,93 @@ function renderStatisticsView() {
         const pct = Math.round(Math.abs(diff / prev) * 100);
         const less = diff <= 0;
         cmp.className = `inline-flex flex-wrap items-center gap-1.5 py-1.5 px-2.5 rounded-lg self-start ${less ? 'bg-secondary-container text-on-secondary-container' : 'bg-error-container text-on-error-container'}`;
-        cmp.innerHTML = `
-          <span class="material-symbols-outlined text-[18px]">${less ? 'trending_down' : 'trending_up'}</span>
-          <span class="font-label-md font-semibold">${less ? '↓' : '↑'} ${pct}% ${less ? 'menos' : 'más'} que ${escapeHtml(r.prevLabel)}</span>
-          <span class="text-label-md opacity-80">(${less ? 'Ahorro' : 'Extra'} ${state.formatMoney(Math.abs(diff))})</span>
-        `;
+        cmp.title = `${less ? 'Menos' : 'Más'} que ${r.prevLabel}: ${state.formatMoney(Math.abs(diff))}`;
+        cmp.innerHTML = `<span class="font-label-md font-semibold">${less ? '↓' : '↑'} ${pct}% vs. ${escapeHtml(r.prevLabel)}</span>`;
       }
     }
   }
 
-  // Donut SVG
-  const circumference = 2 * Math.PI * 62;
-  const donutSvg = document.getElementById('donutSvgContainer');
-  const donutLegend = document.getElementById('donutLegendContainer');
-  const macros = macroList().filter(m => (macroTotals[m] || 0) > 0);
-  setText('donutCenterTotal', state.formatMoney(totalGastos));
-
-  if (donutSvg) {
-    let accOffset = 0;
-    let circlesHtml = `<circle cx="80" cy="80" fill="none" r="62" stroke="#eff4ff" stroke-width="20"></circle>`;
-    macros.forEach(macro => {
-      const len = (macroTotals[macro] / totalSpent) * circumference;
-      circlesHtml += `
-        <circle cx="80" cy="80" fill="none" r="62" stroke="${macroConf(macro).color}"
-          stroke-dasharray="${len.toFixed(1)} ${(circumference - len).toFixed(1)}"
-          stroke-dashoffset="-${accOffset.toFixed(1)}" stroke-width="20">
-          <title>${escapeHtml(macro)}: ${state.formatMoney(macroTotals[macro])}</title>
-        </circle>
-      `;
-      accOffset += len;
-    });
-    donutSvg.innerHTML = circlesHtml;
-  }
-
-  if (donutLegend) {
-    donutLegend.innerHTML = macros.length === 0
-      ? `<p class="text-body-sm text-on-surface-variant text-center py-2">No hay gastos en este periodo.</p>`
-      : macros.sort((a, b) => macroTotals[b] - macroTotals[a]).map(macro => {
-        const amt = macroTotals[macro];
-        return `
-          <div class="flex items-center justify-between p-2 rounded-lg hover:bg-surface-container-low transition-colors">
-            <div class="flex items-center gap-space-sm">
-              <div class="w-3.5 h-3.5 rounded-full" style="background-color: ${macroConf(macro).color}"></div>
-              <span class="font-body-md text-on-surface font-medium">${escapeHtml(macro)}</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span class="text-label-md text-on-surface-variant">${Math.round((amt / totalSpent) * 100)}%</span>
-              <span class="text-data-sm text-on-surface font-semibold">${state.formatMoney(amt)}</span>
-            </div>
-          </div>
-        `;
-      }).join('');
-  }
-
+  renderDonut(gastos, totalGastos, macroTotals);
   renderMonthlyBars();
-  renderSpendingTrend();
   renderConceptTrend();
-  renderBudgetVsSpent(r, gastos);
   renderTopConcepts(gastos, totalSpent);
 }
 
-// Cuántos meses de presupuesto corresponden al periodo de Estadísticas
-function budgetMonthsFor(period, monthKey) {
-  const cur = currentMonthKey();
-  if (period === 'semana') return 7 / (365.25 / 12);
-  // Meses entre dos claves AAAA-MM (ambas incluidas)
-  const count = (from, to) => {
-    let n = 0;
-    for (let k = from; k <= to && n < 600; k = shiftMonth(k, 1)) n++;
-    return n;
-  };
-  const first = firstDataMonth(); // antes del primer registro no hay gastos que comparar
-  if (period === 'anio') {
-    const y = monthKey.slice(0, 4);
-    const from = `${y}-01` > first ? `${y}-01` : first;
-    const to = y < cur.slice(0, 4) ? `${y}-12` : cur;
-    return Math.max(1, count(from, to));
+// ‹ › de Estadísticas: mueve el mes, el año o la semana mostrados (nunca más allá de hoy)
+function shiftStatsPeriod(dir) {
+  const p = ui.statsPeriod;
+  if (dir < 0 && document.getElementById('statPrev')?.disabled) return;
+  if (p === 'semana') {
+    ui.statsWeek = Math.max(0, (ui.statsWeek || 0) - dir);
+    renderStatisticsView();
+  } else if (p === 'anio') {
+    const cur = currentMonthKey();
+    const next = shiftMonth(ui.viewMonth, 12 * dir);
+    if (next.slice(0, 4) > cur.slice(0, 4)) return;
+    ui.viewMonth = next > cur ? cur : next;
+    renderAll();
+  } else if (p === 'mes') {
+    changeViewMonth(dir);
   }
-  if (period === 'total') return Math.max(1, count(first, cur));
-  return 1;
 }
 
-// Presupuesto vs. gastado de cada concepto con límite, agrupado por macro-categoría
-function renderBudgetVsSpent(r, gastos) {
-  const box = document.getElementById('statBudgetVsSpent');
-  if (!box) return;
-  const budgeted = state.conceptBudgetsOf();
-  const months = budgetMonthsFor(ui.statsPeriod, ui.viewMonth);
-  setText('statBudgetPeriod', ui.statsPeriod === 'mes' ? r.label
-    : ui.statsPeriod === 'semana' ? 'Últimos 7 días · presupuesto proporcional'
-    : `${r.label} · ${Math.round(months)} mes${Math.round(months) === 1 ? '' : 'es'} de presupuesto`);
-  if (budgeted.length === 0) {
-    setText('statBudgetSummary', '');
-    box.innerHTML = `<p class="text-body-sm text-on-surface-variant text-center py-3">Aún no hay conceptos con límite. Asígnalos en <button type="button" data-action="goto" data-view="presupuestos" class="text-secondary font-semibold underline">Presupuesto</button>: abre una categoría y escribe el límite de cada concepto.</p>`;
-    return;
-  }
-  const spentBy = {};
-  gastos.forEach(g => {
-    const k = budgetKey(g.macroCategoria, g.subcategoria, g.concepto);
-    spentBy[k] = (spentBy[k] || 0) + itemCOP(g);
-  });
-  const rows = budgeted.map(c => {
-    const limit = state.budgetToCOP(c.limite) * months;
-    const spent = spentBy[budgetKey(c.macro, c.sub, c.concepto)] || 0;
-    return { ...c, limit, spent, pct: limit > 0 ? (spent / limit) * 100 : 0 };
-  });
-  const over = rows.filter(x => x.pct > 100).length;
-  const near = rows.filter(x => x.pct >= 85 && x.pct <= 100).length;
-  const ok = rows.length - over - near;
-  document.getElementById('statBudgetSummary').innerHTML = [
-    [ok, ok === 1 ? 'va bien' : 'van bien', 'text-secondary'], [near, 'cerca del tope', 'text-on-surface-variant'], [over, over === 1 ? 'se pasó' : 'se pasaron', 'text-error']
-  ].filter(([n]) => n > 0).map(([n, t, c]) => `<span class="${c} font-semibold">${n} ${t}</span>`).join('<span class="text-outline"> · </span>');
+// Donut del periodo: por macro-categoría, o por subcategoría de la que se toque
+function renderDonut(gastos, totalGastos, macroTotals) {
+  const svg = document.getElementById('donutSvgContainer');
+  const legend = document.getElementById('donutLegendContainer');
+  const open = ui.statsDonutMacro;
+  const inMacro = open ? gastos.filter(g => g.macroCategoria === open) : [];
+  if (open && inMacro.length === 0) ui.statsDonutMacro = '';
+  const drill = !!ui.statsDonutMacro;
 
-  // Macro-categorías en el orden del catálogo; dentro, los más cerca del límite primero
-  const order = macroList();
-  const macros = [...new Set(rows.map(x => x.macro))].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
-  box.innerHTML = macros.map(m => {
-    const list = rows.filter(x => x.macro === m).sort((a, b) => b.pct - a.pct);
-    const tl = list.reduce((a, x) => a + x.limit, 0);
-    const ts = list.reduce((a, x) => a + x.spent, 0);
-    return `
-      <div class="space-y-2.5">
-        <div class="flex items-center justify-between gap-2 text-body-sm">
-          <span class="flex items-center gap-1.5 font-bold text-on-surface min-w-0">
-            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${macroConf(m).color}"></span><span class="truncate">${escapeHtml(m)}</span>
-          </span>
-          <span class="shrink-0 ${ts > tl ? 'text-error font-semibold' : 'text-on-surface-variant'}">${state.formatMoney(ts, { compact: true })} de ${state.formatMoney(tl, { compact: true })}</span>
-        </div>
-        ${list.map(x => {
-          const bad = x.pct > 100;
-          const color = bad ? 'bg-error' : x.pct >= 85 ? 'bg-[#e07b00]' : 'bg-secondary';
-          return `
-            <div class="space-y-1" title="${escapeHtml(x.sub)} › ${escapeHtml(x.concepto)}: ${state.formatMoney(x.spent)} de ${state.formatMoney(x.limit)}">
-              <div class="flex items-baseline justify-between gap-2">
-                <span class="text-body-sm text-on-surface min-w-0 truncate">${escapeHtml(shortConcept(x.concepto))}</span>
-                <span class="text-[11px] whitespace-nowrap ${bad ? 'text-error font-semibold' : 'text-on-surface-variant'}">${state.formatMoney(x.spent, { compact: true })} de ${state.formatMoney(x.limit, { compact: true })} · ${Math.round(x.pct)}%</span>
-              </div>
-              <div class="relative w-full h-3 rounded-full bg-surface-container-high overflow-hidden">
-                <div class="absolute inset-y-0 left-0 rounded-full ${color}" style="width: ${Math.min(x.pct, 100)}%"></div>
-              </div>
-              ${bad ? `<p class="text-[11px] text-error">Excedido por ${state.formatMoney(x.spent - x.limit)}</p>` : ''}
+  let parts;
+  if (drill) {
+    const bySub = {};
+    inMacro.forEach(g => { const k = g.subcategoria || 'Sin subcategoría'; bySub[k] = (bySub[k] || 0) + itemCOP(g); });
+    parts = Object.keys(bySub).sort((a, b) => bySub[b] - bySub[a])
+      .map((k, i) => ({ name: k, amt: bySub[k], color: CONCEPT_COLORS[i % CONCEPT_COLORS.length] }));
+  } else {
+    parts = macroList().filter(m => (macroTotals[m] || 0) > 0).sort((a, b) => macroTotals[b] - macroTotals[a])
+      .map(m => ({ name: m, amt: macroTotals[m], color: macroConf(m).color }));
+  }
+  const total = drill ? parts.reduce((a, x) => a + x.amt, 0) : totalGastos;
+  const base = total || 1;
+
+  setText('donutTitle', drill ? ui.statsDonutMacro : 'En qué se va el dinero');
+  document.getElementById('donutBack')?.classList.toggle('hidden', !drill);
+  document.getElementById('donutHint')?.classList.toggle('hidden', drill || parts.length === 0);
+  setText('donutCenterTotal', state.formatMoney(total));
+
+  if (svg) {
+    const circumference = 2 * Math.PI * 62;
+    let acc = 0;
+    svg.innerHTML = `<circle cx="80" cy="80" fill="none" r="62" stroke="#eff4ff" stroke-width="20"></circle>` + parts.map(x => {
+      const len = (x.amt / base) * circumference;
+      const c = `<circle cx="80" cy="80" fill="none" r="62" stroke="${x.color}" stroke-dasharray="${len.toFixed(1)} ${(circumference - len).toFixed(1)}" stroke-dashoffset="-${acc.toFixed(1)}" stroke-width="20"><title>${escapeHtml(x.name)}: ${state.formatMoney(x.amt)}</title></circle>`;
+      acc += len;
+      return c;
+    }).join('');
+  }
+
+  if (legend) {
+    legend.innerHTML = parts.length === 0
+      ? `<p class="text-body-sm text-on-surface-variant text-center py-2">No hay gastos en este periodo.</p>`
+      : parts.map(x => {
+        const inner = `
+            <div class="flex items-center gap-space-sm min-w-0">
+              <div class="w-3.5 h-3.5 rounded-full shrink-0" style="background-color: ${x.color}"></div>
+              <span class="font-body-md text-on-surface font-medium truncate">${escapeHtml(x.name)}</span>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+              <span class="text-label-md text-on-surface-variant">${Math.round((x.amt / base) * 100)}%</span>
+              <span class="text-data-sm text-on-surface font-semibold">${state.formatMoney(x.amt)}</span>
+              ${drill ? '' : '<span class="material-symbols-outlined text-[18px] text-outline -ml-1">chevron_right</span>'}
             </div>`;
-        }).join('')}
-      </div>`;
-  }).join('<hr class="border-slate-100"/>');
+        return drill
+          ? `<div class="flex items-center justify-between gap-2 p-2 rounded-lg">${inner}</div>`
+          : `<button type="button" data-action="stats-donut" data-macro="${escapeHtml(x.name)}" class="w-full text-left flex items-center justify-between gap-2 p-2 rounded-lg hover:bg-surface-container-low transition-colors">${inner}</button>`;
+      }).join('');
+  }
 }
 
 // Primer mes con algún registro (gasto o ingreso); si no hay datos, el mes que se está viendo
@@ -3338,28 +3314,6 @@ function shortNum(v) {
   const a = Math.abs(v);
   const f = (x, u) => `${(Math.round(x * 10) / 10).toString().replace(/\.0$/, '')}${u}`;
   return a >= 1e6 ? f(v / 1e6, 'M') : a >= 1e3 ? f(v / 1e3, 'k') : a >= 100 ? String(Math.round(v)) : f(v, '');
-}
-
-// Evolución del gasto mensual (hasta 12 meses, desde el primer registro) como línea con el valor de cada mes
-function renderSpendingTrend() {
-  const container = document.getElementById('statSpendLine');
-  if (!container) return;
-  const keys = monthsWindow(12);
-  // Gasto de cada mes por macro-categoría; solo las categorías con gasto en la ventana
-  const perMonth = keys.map(k => state.macroTotals(state.gastosEntre(...state.monthBounds(k))));
-  const series = macroList()
-    .map(m => ({ m, color: macroConf(m).color, vals: perMonth.map(t => t[m] || 0) }))
-    .map(x => ({ ...x, total: x.vals.reduce((a, v) => a + v, 0) }))
-    .filter(x => x.total > 0)
-    .sort((a, b) => b.total - a.total);
-  const totalAll = series.reduce((a, x) => a + x.total, 0);
-  setText('statSpendAvg', `Prom. ${state.formatMoney(totalAll / keys.length, { compact: true })}/mes`);
-  if (series.length === 0) {
-    container.innerHTML = `<p class="text-body-sm text-on-surface-variant text-center py-4">Aún no hay gastos registrados.</p>`;
-    return;
-  }
-
-  container.innerHTML = lineChartHtml(keys, series, 'Evolución de gastos por mes y categoría');
 }
 
 // Gráfica de líneas suaves con eje Y, valores sobre los puntos y leyenda. series: [{ m: nombre, color, vals[] }]
@@ -3421,7 +3375,7 @@ function lineChartHtml(keys, series, aria) {
 }
 
 // Evolución por concepto: se elige la macro-categoría y qué conceptos dibujar
-const conceptTrend = { macro: null, picked: null, forMacro: null, touched: false };
+const conceptTrend = { macro: '', picked: null, forMacro: null, touched: false }; // macro '' = todas las categorías
 const CONCEPT_COLORS = ['#00342b', '#e07b00', '#2563eb', '#b91c1c', '#7c3aed', '#0f766e', '#c026d3', '#65a30d', '#0891b2', '#a16207'];
 const conceptOf = g => g.concepto || g.subcategoria || 'Sin concepto';
 
@@ -3440,15 +3394,31 @@ function renderConceptTrend() {
   const select = document.getElementById('statConceptMacro');
   const chips = document.getElementById('statConceptChips');
   const chart = document.getElementById('statConceptLine');
+  const picker = document.getElementById('statConceptPicker');
   if (macros.length === 0) {
     select.innerHTML = '';
     chips.innerHTML = '';
     chips.dataset.key = '';
+    picker?.classList.add('hidden');
+    setText('statSpendAvg', '');
     chart.innerHTML = `<p class="text-body-sm text-on-surface-variant text-center py-4">Aún no hay gastos registrados.</p>`;
     return;
   }
-  if (!macros.includes(conceptTrend.macro)) conceptTrend.macro = macros[0];
-  select.innerHTML = macros.map(m => `<option value="${escapeHtml(m)}"${m === conceptTrend.macro ? ' selected' : ''}>${escapeHtml(m)}</option>`).join('');
+  if (conceptTrend.macro && !macros.includes(conceptTrend.macro)) conceptTrend.macro = '';
+  select.innerHTML = `<option value=""${conceptTrend.macro ? '' : ' selected'}>Todas las categorías</option>` +
+    macros.map(m => `<option value="${escapeHtml(m)}"${m === conceptTrend.macro ? ' selected' : ''}>${escapeHtml(m)} por concepto</option>`).join('');
+  picker?.classList.toggle('hidden', !conceptTrend.macro);
+
+  // Todas: una línea por macro-categoría con su gasto de cada mes
+  if (!conceptTrend.macro) {
+    const series = macros.map(m => ({
+      m, color: macroConf(m).color,
+      vals: keys.map(k => sumValor(gastos.filter(g => g.macroCategoria === m && g.fecha && g.fecha.slice(0, 7) === k)))
+    }));
+    setText('statSpendAvg', `Prom. ${state.formatMoney(sumValor(gastos) / keys.length, { compact: true })}/mes`);
+    chart.innerHTML = lineChartHtml(keys, series, 'Evolución de gastos por mes y categoría');
+    return;
+  }
 
   // Conceptos de esa categoría, de mayor a menor gasto
   const inMacro = gastos.filter(g => g.macroCategoria === conceptTrend.macro);
@@ -3482,6 +3452,7 @@ function renderConceptTrend() {
   const allBtn = document.getElementById('statConceptAll');
   if (allBtn) allBtn.textContent = nPicked === concepts.length ? 'Ninguno' : 'Todos';
 
+  setText('statSpendAvg', `Prom. ${state.formatMoney(sumValor(inMacro) / keys.length, { compact: true })}/mes`);
   const series = concepts.filter(c => conceptTrend.picked.has(c)).map(c => ({
     m: c,
     color: colorOf(c),
@@ -3559,11 +3530,10 @@ function renderTopConcepts(gastos, totalSpent) {
           <span class="text-on-surface font-medium truncate">${i + 1}. ${escapeHtml(shortConcept(name))}</span>
           <span class="text-on-surface font-semibold shrink-0">${state.formatMoney(v.amt)}</span>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center">
           <div class="flex-1 h-1.5 rounded-full bg-surface-container-high overflow-hidden">
             <div class="h-full rounded-full" style="width: ${(v.amt / totalSpent) * 100}%; background-color: ${macroConf(v.macro).color}"></div>
           </div>
-          <span class="text-[11px] text-on-surface-variant shrink-0">${v.n} mov.</span>
         </div>
       </div>
     `).join('');

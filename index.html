@@ -579,40 +579,31 @@
       <!-- ============================================== -->
       <section id="view-estadisticas" class="view-panel px-margin space-y-space-md">
 
-        <!-- Mes (el mismo de Inicio) -->
-        <div class="month-picker flex items-center justify-between bg-surface-container-lowest rounded-xl shadow-xs px-1 h-11 mt-space-xs">
-          <button aria-label="Mes anterior" data-action="month-prev" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
-            <span class="material-symbols-outlined text-[22px]">chevron_left</span>
-          </button>
-          <button type="button" data-action="month-today" class="flex items-center gap-1.5 text-label-lg font-bold text-on-surface">
-            <span class="material-symbols-outlined text-[18px] text-secondary">calendar_month</span>
-            <span data-month-label>Mes</span>
-            <span data-month-today class="hidden text-[11px] font-semibold text-secondary">· ir a hoy</span>
-          </button>
-          <button aria-label="Mes siguiente" data-action="month-next" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
-            <span class="material-symbols-outlined text-[22px]">chevron_right</span>
-          </button>
-        </div>
-
-        <!-- Selector de periodo -->
-        <div id="statPeriodPills" class="w-full flex items-center justify-between bg-surface-container-low p-1 rounded-xl shadow-xs">
+        <!-- Periodo y navegación dentro del periodo (‹ Diciembre 2026 ›) -->
+        <div id="statPeriodPills" class="w-full flex items-center justify-between bg-surface-container-low p-1 rounded-xl shadow-xs mt-space-xs">
           <button data-action="stats-period" data-period="semana" class="flex-1 py-1.5 px-space-xs text-center rounded-lg font-label-md text-on-surface-variant hover:text-on-surface transition-all" type="button">Semana</button>
           <button data-action="stats-period" data-period="mes" class="flex-1 py-1.5 px-space-xs text-center rounded-lg font-label-md text-on-surface-variant hover:text-on-surface transition-all" type="button">Mes</button>
           <button data-action="stats-period" data-period="anio" class="flex-1 py-1.5 px-space-xs text-center rounded-lg font-label-md text-on-surface-variant hover:text-on-surface transition-all" type="button">Año</button>
           <button data-action="stats-period" data-period="total" class="flex-1 py-1.5 px-space-xs text-center rounded-lg font-label-md text-on-surface-variant hover:text-on-surface transition-all" type="button">Total</button>
         </div>
-        <p class="text-[11px] text-outline -mt-2 text-center">"Mes" y "Año" usan el mes elegido arriba.</p>
+        <div id="statPeriodNav" class="flex items-center justify-between bg-surface-container-lowest rounded-xl shadow-xs px-1 h-11">
+          <button id="statPrev" aria-label="Periodo anterior" data-action="stats-shift" data-dir="-1" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
+            <span class="material-symbols-outlined text-[22px]">chevron_left</span>
+          </button>
+          <span class="flex items-center gap-1.5 text-label-lg font-bold text-on-surface">
+            <span class="material-symbols-outlined text-[18px] text-secondary">calendar_month</span>
+            <span id="statPeriodLabel">Mes</span>
+          </span>
+          <button id="statNext" aria-label="Periodo siguiente" data-action="stats-shift" data-dir="1" class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full active:scale-90" type="button">
+            <span class="material-symbols-outlined text-[22px]">chevron_right</span>
+          </button>
+        </div>
 
         <!-- Metric Overview Card (Hero) -->
         <div class="relative overflow-hidden rounded-xl bg-primary-container text-on-primary p-space-lg shadow-xl">
           <div class="absolute -right-8 -top-8 w-44 h-44 rounded-full bg-secondary opacity-25 blur-2xl pointer-events-none"></div>
           <div class="relative z-10 flex flex-col gap-space-md">
-            <div class="flex items-center justify-between gap-2">
-              <span class="font-label-md text-on-primary-container tracking-wider uppercase">Gasto total</span>
-              <span class="inline-flex items-center gap-1 font-label-md px-2 py-0.5 rounded-full bg-secondary text-on-secondary shadow-sm font-semibold whitespace-nowrap">
-                <span class="material-symbols-outlined text-[14px]">calendar_today</span> <span id="statMonthLabel">Mes actual</span>
-              </span>
-            </div>
+            <span class="font-label-md text-on-primary-container tracking-wider uppercase">Gasto total</span>
 
             <div class="flex items-baseline gap-1">
               <span id="statTotalExpense" class="text-display-lg-mobile font-display-lg-mobile text-on-primary font-bold tracking-tight">$0</span>
@@ -633,12 +624,12 @@
                 </div>
               </div>
 
-              <div class="flex items-center justify-between bg-black/10 rounded-lg p-2.5">
-                <div class="flex items-center gap-2">
+              <div class="flex items-center justify-between gap-2 bg-black/10 rounded-lg p-2.5">
+                <div class="flex items-center gap-2 min-w-0">
                   <span class="material-symbols-outlined text-secondary-fixed-dim text-[18px]">pace</span>
-                  <span class="font-body-sm text-on-primary/90">Ritmo de gasto diario:</span>
+                  <span class="font-body-sm text-on-primary/90 whitespace-nowrap">Promedio por día</span>
                 </div>
-                <span id="statDailyPace" class="font-data-sm text-secondary-fixed font-bold">$0 / día</span>
+                <span id="statDailyPace" class="font-data-sm text-secondary-fixed font-bold whitespace-nowrap">$0</span>
               </div>
             </div>
           </div>
@@ -646,9 +637,14 @@
 
         <!-- Donut por categorías -->
         <div class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-md">
-          <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-[22px]">donut_large</span>
-            <h2 class="font-headline-sm text-on-surface">Distribución por Categorías</h2>
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-secondary text-[22px]">donut_large</span>
+              <h2 id="donutTitle" class="font-headline-sm text-on-surface truncate">En qué se va el dinero</h2>
+            </div>
+            <button id="donutBack" data-action="stats-donut" data-macro="" class="hidden shrink-0 inline-flex items-center gap-0.5 text-label-md font-semibold text-secondary" type="button">
+              <span class="material-symbols-outlined text-[18px]">arrow_back</span>Todas
+            </button>
           </div>
 
           <div class="relative flex items-center justify-center my-space-xs">
@@ -658,6 +654,7 @@
               <span id="donutCenterTotal" class="font-data-sm text-on-surface font-bold">$0</span>
             </div>
           </div>
+          <p id="donutHint" class="text-[11px] text-outline text-center -mt-2">Toca una categoría para ver sus subcategorías.</p>
 
           <div id="donutLegendContainer" class="flex flex-col gap-space-sm pt-space-xs"></div>
         </div>
@@ -677,29 +674,20 @@
           <div id="statMonthlyBars" class="flex items-end gap-1 pt-2"></div>
         </div>
 
-        <!-- Evolución de gastos -->
-        <div class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
+        <!-- Evolución: por categoría o, al elegir una, por concepto -->
+        <div id="statConceptCard" class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <span class="material-symbols-outlined text-secondary text-[22px]">show_chart</span>
-              <h2 class="font-headline-sm text-on-surface">Evolución de gastos</h2>
+              <h2 class="font-headline-sm text-on-surface">Evolución</h2>
             </div>
             <span id="statSpendAvg" class="text-[11px] text-on-surface-variant text-right"></span>
           </div>
-          <div id="statSpendLine"></div>
-        </div>
-
-        <!-- Evolución por concepto -->
-        <div id="statConceptCard" class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
-          <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-[22px]">timeline</span>
-            <h2 class="font-headline-sm text-on-surface">Evolución por concepto</h2>
-          </div>
           <label class="flex flex-col gap-1">
-            <span class="text-[11px] text-on-surface-variant">Categoría</span>
+            <span class="text-[11px] text-on-surface-variant">Ver</span>
             <select id="statConceptMacro" class="w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 text-body-sm text-on-surface"></select>
           </label>
-          <div>
+          <div id="statConceptPicker">
             <span class="text-[11px] text-on-surface-variant block mb-1">Conceptos</span>
             <details id="statConceptDetails" class="group rounded-lg border border-outline-variant bg-surface">
               <summary class="flex items-center justify-between gap-2 px-3 py-2 cursor-pointer list-none text-body-sm text-on-surface [&::-webkit-details-marker]:hidden">
@@ -713,17 +701,6 @@
             </details>
           </div>
           <div id="statConceptLine"></div>
-        </div>
-
-        <!-- Presupuesto vs. gastado por concepto -->
-        <div class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
-          <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-[22px]">fact_check</span>
-            <h2 class="font-headline-sm text-on-surface">Presupuesto vs. gastado</h2>
-          </div>
-          <p class="text-[11px] text-on-surface-variant -mt-1"><span id="statBudgetPeriod"></span></p>
-          <p id="statBudgetSummary" class="text-[12px]"></p>
-          <div id="statBudgetVsSpent" class="flex flex-col gap-3"></div>
         </div>
 
         <!-- Top conceptos -->

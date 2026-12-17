@@ -40,12 +40,13 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - COP queda como opción al registrar un movimiento y en el conversor.
   - Los presupuestos se guardan en CAD (los que estaban en COP se convierten una vez con la tasa del día).
 - 📈 **Estadísticas**
-  - Periodos: últimos 7 días, mes, año y todo el historial.
-  - Ingresos, ahorro neto y ritmo de gasto diario del periodo.
-  - **Evolución de gastos**: una línea por macro-categoría con su gasto de cada mes (máximo 12, desde el primer registro), leyenda con el nombre de cada una y el promedio mensual. «Últimos 6 meses» muestra el valor sobre cada barra y también parte del primer registro.
-  - **Evolución por concepto**: misma gráfica de líneas, pero eliges la categoría y, en una lista desplegable con casillas, qué conceptos dibujar (al elegir categoría quedan marcados los 3 con más gasto; «Todos» / «Ninguno» marca o desmarca todos).
-  - **Presupuesto vs. gastado**: una barra por cada concepto con límite (gastado sobre el límite, verde, naranja desde el 85 % y rojo si se pasó, con "Excedido por…"), agrupados por macro-categoría con su total y ordenados de más cerca a más lejos del tope. Arriba, cuántos van bien, cerca del tope o se pasaron. En *Año* y *Total* el límite se multiplica por los meses desde el primer registro; en *Semana*, proporcional a 7 días.
-  - Donut por categoría, barras de ingresos vs. gastos de los últimos 6 meses y top 5 de conceptos.
+  - Periodos: semana, mes, año y todo el historial. Las flechas ‹ › mueven el periodo elegido (semana anterior, mes anterior, año anterior).
+  - Gasto total con la comparación contra el periodo anterior (por ejemplo «↓ 9% vs. noviembre»), ingresos, ahorro neto y promedio por día.
+  - **En qué se va el dinero**: donut por macro-categoría; al tocar una se ve el reparto por subcategoría.
+  - **Últimos 6 meses**: barras de ingresos vs. gastos con el valor sobre cada barra.
+  - **Evolución**: una línea por macro-categoría con el gasto de cada mes (máximo 12, desde el primer registro) y el promedio mensual. Al elegir una categoría, la gráfica pasa a sus conceptos y una lista con casillas elige cuáles dibujar (quedan marcados los 3 con más gasto).
+  - **Dónde más gastas**: top 5 de conceptos del periodo.
+  - El seguimiento de límites está en la pestaña Presupuesto.
 - 🧾 **Movimientos**
   - Todo el historial con buscador (concepto, nota o categoría, sin importar tildes).
   - Las **transferencias** entre cuentas y los **ajustes de saldo** aparecen en *Todos* y al filtrar por una de sus cuentas (Desde → Hacia, con fecha); no suman en ingresos ni gastos y se borran con la papelera.
