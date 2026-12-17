@@ -543,6 +543,9 @@ class AppState {
     // Script v9: presupuesto por concepto ({ clave: límite } en presupuestoMoneda; clave = budgetKey)
     if (!d.presupuestosConcepto || typeof d.presupuestosConcepto !== 'object') d.presupuestosConcepto = {};
     if (typeof d.presupuestosConceptoEnHoja !== 'boolean') d.presupuestosConceptoEnHoja = false;
+    // Marcas que quedaron de ediciones hechas sin una hoja que las reciba
+    if (!this.supportsConfig()) d.presupuestosPendientes = 0;
+    if (!this.supportsAccounts()) d.cuentasPendientes = 0;
   }
 
   // ---------- Cuentas (v8) ----------
@@ -561,7 +564,9 @@ class AppState {
   }
 
   markAccountsDirty() {
-    this.data.cuentasPendientes = this.editStamp();
+    // Sin un script v8 no hay a dónde enviarlas: no se deja marca, para que al conectar
+    // la hoja (si ya tiene cuentas de otro dispositivo) no quede pisada por este
+    this.data.cuentasPendientes = this.supportsAccounts() ? this.editStamp() : 0;
     this.save();
     this.pushConfigSoon();
   }
@@ -768,7 +773,9 @@ class AppState {
   }
 
   markBudgetsDirty() {
-    this.data.presupuestosPendientes = this.editStamp();
+    // Igual que las cuentas: solo hay cambio pendiente si hay un script v7+ que lo reciba.
+    // Si al conectar la hoja está vacía, se suben los de la app (mergeConfig).
+    this.data.presupuestosPendientes = this.supportsConfig() ? this.editStamp() : 0;
     this.save();
     this.pushConfigSoon();
   }
@@ -1047,6 +1054,7 @@ class AppState {
     item.fecha = isIsoDate(item.fecha) ? item.fecha : localISODate();
     item.createdAt = Date.now();
     item.synced = false; // pendiente hasta que llegue a Google Sheets
+    item.editado = this.editStamp();
     this.list(type).unshift(item);
     this.save();
 
@@ -1060,6 +1068,7 @@ class AppState {
     const item = this.find(type, id);
     if (!item) return null;
     Object.assign(item, changes);
+    item.editado = this.editStamp(); // si había un envío en curso, esta versión sigue pendiente
     // Con el script v2 la edición también se envía a Sheets
     if (this.isFullSync()) item.synced = false;
     this.save();
@@ -1078,6 +1087,7 @@ class AppState {
   clearAllMovements() {
     this.data.gastos = [];
     this.data.ingresos = [];
+    this.data.transferencias = [];
     this.data.pendingDeletes = [];
     this.save();
   }
@@ -1100,8 +1110,20 @@ class AppState {
     return this.getPending().length + (this.isFullSync() ? this.data.pendingDeletes.length : 0) + this.configPendingCount();
   }
 
-  async syncItem(type, item) {
+  // Los envíos van de uno en uno y en orden: así una edición nunca llega a la hoja antes que
+  // la versión anterior del mismo registro
+  syncItem(type, item) {
+    this._syncQueue = (this._syncQueue || Promise.resolve()).then(() => this.syncItemNow(type, item));
+    return this._syncQueue;
+  }
+
+  async syncItemNow(type, item) {
     if (type === 'transferencia' && !this.supportsAccounts()) return false;
+    // Borrado mientras esperaba su turno: no se vuelve a crear en la hoja
+    if (this.find(type, item.id) !== item) return false;
+    // Ya lo envió una llamada anterior de la cola (con su versión más reciente)
+    if (item.synced === true) return true;
+    const stamp = item.editado;
     let ok;
     if (this.isFullSync()) {
       const r = await this.callSheets({ action: 'upsert', ...this.payload(type, item) });
@@ -1115,9 +1137,12 @@ class AppState {
       ok = await this.legacyPost(this.payload(type, item));
     }
     if (ok) {
-      item.synced = true;
-      delete item.syncError;
       if (this.isFullSync()) item.remote = true;
+      // Si se editó mientras se enviaba, la versión nueva sigue pendiente
+      if (item.editado === stamp) {
+        item.synced = true;
+        delete item.syncError;
+      }
       this.save();
     }
     return ok;
@@ -1152,7 +1177,8 @@ class AppState {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         // fx: tasa CAD→COP de hoy; el script v4 la usa para guardar la hoja en CAD
-        body: JSON.stringify({ ...body, fx: Math.round(cadRate() * 100) / 100, ...(this.data.sheetsToken ? { token: this.data.sheetsToken } : {}) })
+        // Solo con una tasa real (no la aproximada de partida): el script la guarda y la usa para migrar
+        body: JSON.stringify({ ...body, ...(CONVERTER_STATE.lastUpdated ? { fx: Math.round(cadRate() * 100) / 100 } : {}), ...(this.data.sheetsToken ? { token: this.data.sheetsToken } : {}) })
       });
       const data = await res.json();
       if (!data || data.ok !== true) console.warn('Google Sheets respondió con error:', data);
@@ -2160,7 +2186,7 @@ function deleteItem(type, id) {
   let extra = '';
   if (state.isFullSync() && item.remote) extra = '\n\nTambién se borrará de Google Sheets.';
   else if (item.synced === true && state.data.googleScriptUrl) extra = '\n\nSolo se elimina en la app: en Google Sheets debes borrarlo a mano (actualiza el Apps Script para que se borre solo).';
-  const what = type === 'transferencia' ? `esta transferencia de ${formatCurrency(itemCAD(item), 'CAD')}` : `este registro de ${state.formatMoney(item.valor)}`;
+  const what = type === 'transferencia' ? `esta transferencia de ${formatCurrency(itemCAD(item), 'CAD')}` : `este registro de ${state.formatMoney(itemCOP(item))}`;
   if (!confirm(`¿Deseas eliminar ${what}?${extra}`)) return;
 
   state.deleteMovement(type, id);
@@ -2369,6 +2395,10 @@ function fillTransferSelects(origen) {
   } else if (acc) {
     from.value = acc.nombre;
     const other = state.accounts().find(a => a.nombre !== acc.nombre && a.tipo === 'credito' && a.titular === acc.titular) || state.accounts().find(a => a.nombre !== acc.nombre);
+    if (other) to.value = other.nombre;
+  } else {
+    // Sin cuenta de partida (botón general): que el destino no sea la misma cuenta que el origen
+    const other = state.accounts().find(a => a.nombre !== from.value);
     if (other) to.value = other.nombre;
   }
 }
@@ -3522,6 +3552,7 @@ function initForm() {
 function resetForm() {
   form.editing = null;
   form.fromTemplate = null;
+  form.keep = null; // categoría del registro que se edita (aunque ya no esté en el catálogo)
   form.moneda = state.data.registroMoneda;
   form.medio = state.data.registroMedio;
   form.cuenta = state.account(state.data.registroCuenta) ? state.account(state.data.registroCuenta).nombre : '';
@@ -3670,6 +3701,13 @@ function renderFormSelectors() {
 
   // Macro-categorías
   const categorias = getCategorias();
+  // Al editar, la macro y la subcategoría del registro se ofrecen aunque ya no estén en el
+  // catálogo (p. ej. "Varios" en filas antiguas): si no, se cambiarían sin avisar al guardar
+  const keep = form.keep || {};
+  if (keep.macro) {
+    if (!categorias[keep.macro]) categorias[keep.macro] = { ...macroConf(keep.macro), subcategorias: {} };
+    if (keep.sub && !categorias[keep.macro].subcategorias[keep.sub]) categorias[keep.macro].subcategorias[keep.sub] = [];
+  }
   if (!categorias[form.macro]) form.macro = Object.keys(categorias)[0];
   const macroGrid = document.getElementById('regMacroGrid');
   if (macroGrid) {
@@ -3710,7 +3748,8 @@ function renderFormSelectors() {
   }
 
   // Tipos de ingreso
-  const ingresos = ingresoCatalog();
+  const ingresos = { ...ingresoCatalog() };
+  if (keep.tipo && !ingresos[keep.tipo]) ingresos[keep.tipo] = { icon: INGRESO_ICONS[keep.tipo] || 'payments', conceptos: [] };
   if (!ingresos[form.tipoIngreso]) form.tipoIngreso = Object.keys(ingresos)[0];
   const tipoGrid = document.getElementById('regTipoIngresoGrid');
   if (tipoGrid) {
@@ -3756,6 +3795,7 @@ function startEdit(type, id) {
   if (!item) return;
   form.editing = { type, id, synced: item.synced === true };
   form.type = type;
+  form.keep = type === 'gasto' ? { macro: item.macroCategoria, sub: item.subcategoria } : { tipo: item.tipoIngreso };
   if (type === 'gasto') {
     form.macro = item.macroCategoria;
     form.sub = item.subcategoria;
@@ -3785,6 +3825,7 @@ function startFromTemplate(tplId, monthKey) {
   const d = tpl.datos;
   form.type = tpl.type;
   form.fromTemplate = { tplId, monthKey };
+  form.keep = tpl.type === 'gasto' ? { macro: d.macroCategoria, sub: d.subcategoria } : { tipo: d.tipoIngreso };
   form.moneda = d.moneda === 'CAD' ? 'CAD' : 'COP';
   form.medio = MEDIOS_PAGO[d.medioPago] ? d.medioPago : state.data.registroMedio;
   form.cuenta = state.account(d.cuenta)?.nombre || form.cuenta;
@@ -3845,11 +3886,18 @@ async function saveForm() {
     // Registro de un recurrente propuesto (id fijo por mes: no se duplica)
     const { tplId, monthKey } = form.fromTemplate;
     const tpl = state.data.recurrentes.find(t => t.id === tplId);
-    if (tpl) {
-      state.addMovement(tpl.type, { ...fields, id: recurringMovementId(tpl, monthKey), recurrenteId: tpl.id }).then(renderAll);
+    const recId = tpl && recurringMovementId(tpl, monthKey);
+    if (tpl && state.find(tpl.type, recId)) {
+      // Ya se registró (p. ej. desde otro dispositivo mientras se revisaba): no se duplica
       markRecurringDone(tpl, monthKey);
+      showToast(`${label} recurrente de ${monthLabel(monthKey).toLowerCase()} ya estaba registrado`, 'info');
+    } else {
+      if (tpl) {
+        state.addMovement(tpl.type, { ...fields, id: recId, recurrenteId: tpl.id }).then(renderAll);
+        markRecurringDone(tpl, monthKey);
+      }
+      showToast(`${label} recurrente de ${amountText} registrado`);
     }
-    showToast(`${label} recurrente de ${amountText} registrado`);
   } else if (form.editing) {
     const { type, id, synced } = form.editing;
     const item = state.updateMovement(type, id, fields);
@@ -3954,7 +4002,13 @@ function initSettings() {
       showToast('La URL debe ser de una aplicación web de Apps Script: https://script.google.com/macros/s/.../exec', 'error');
       return;
     }
-    const changed = url !== state.data.googleScriptUrl || token !== state.data.sheetsToken;
+    const urlChanged = url !== state.data.googleScriptUrl;
+    const changed = urlChanged || token !== state.data.sheetsToken;
+    if (urlChanged) {
+      // Otro script: la hoja manda si ya tiene presupuestos o cuentas (si está vacía, se suben los de la app)
+      state.data.presupuestosPendientes = 0;
+      state.data.cuentasPendientes = 0;
+    }
     state.data.googleScriptUrl = url;
     state.data.sheetsToken = token;
     if (changed) state.data.sheetsProtocol = 0;
@@ -4026,11 +4080,11 @@ window.confirmResetAll = function() {
   const note = state.data.googleScriptUrl
     ? '\n\nSolo se vacía este dispositivo: tu Google Sheet no se modifica y los datos volverán al sincronizar.'
     : '\n\nTip: exporta un respaldo antes.';
-  if (confirm(`¿Deseas vaciar todos los gastos e ingresos registrados en la app? Tu balance quedará en $0.${note}`)) {
+  if (confirm(`¿Deseas vaciar todos los gastos, ingresos y transferencias registrados en la app? Las cuentas quedarán con su saldo inicial.${note}`)) {
     state.clearAllMovements();
     renderAll();
     closeModal('sheetsConfigModal');
-    showToast('Registros vaciados: balance en $0');
+    showToast('Registros vaciados');
   }
 };
 
@@ -4057,7 +4111,7 @@ function showToast(message, type = 'success') {
 // ========================================================
 const CONVERTER_STATE = {
   direction: 'COP_TO_CAD', // 'COP_TO_CAD' | 'CAD_TO_COP'
-  rateCadToCop: 2240.24,   // Tasa de partida estimada
+  rateCadToCop: 3000,      // Aproximada, solo hasta obtener la primera tasa real (igual que FALLBACK_RATE del script)
   lastUpdated: null,
   isLoading: false
 };
@@ -4095,56 +4149,35 @@ async function fetchLiveExchangeRate(isManualRefresh = false) {
   if (refreshIcon) refreshIcon.classList.add('animate-spin');
   CONVERTER_STATE.isLoading = true;
 
+  // open.er-api.com (sin API key) y, si falla o no trae COP, exchangerate-api.com
+  const sources = ['https://open.er-api.com/v6/latest/CAD', 'https://api.exchangerate-api.com/v4/latest/CAD'];
   try {
-    // API primaria: open.er-api.com (sin API key, tasas oficiales de mercado, alta velocidad)
-    const res = await fetch('https://open.er-api.com/v6/latest/CAD');
-    if (!res.ok) throw new Error('Error en API primaria');
-    const data = await res.json();
-    
-    if (data && data.rates && data.rates.COP) {
-      CONVERTER_STATE.rateCadToCop = parseFloat(data.rates.COP);
-      CONVERTER_STATE.lastUpdated = new Date();
-      localStorage.setItem('gastosapp_cad_cop_rate', JSON.stringify({
-        rate: CONVERTER_STATE.rateCadToCop,
-        timestamp: CONVERTER_STATE.lastUpdated.toISOString()
-      }));
+    for (const url of sources) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const rate = parseFloat(data && data.rates && data.rates.COP);
+        if (!(rate > 0)) throw new Error('Respuesta sin tasa COP');
 
-      updateConverterUI();
-      calculateConversion();
-      renderAll(); // los montos en CAD dependen de la tasa
-      if (isManualRefresh) {
-        showToast(`Cotización actualizada: 1 CAD = $${Math.round(CONVERTER_STATE.rateCadToCop).toLocaleString('es-CO')} COP`);
-      }
-      return;
-    }
-  } catch (err) {
-    console.warn('Intentando API secundaria de respaldo...', err);
-    try {
-      // API secundaria (Fallback): exchangerate-api.com
-      const resFallback = await fetch('https://api.exchangerate-api.com/v4/latest/CAD');
-      const dataFallback = await resFallback.json();
-      if (dataFallback && dataFallback.rates && dataFallback.rates.COP) {
-        CONVERTER_STATE.rateCadToCop = parseFloat(dataFallback.rates.COP);
+        CONVERTER_STATE.rateCadToCop = rate;
         CONVERTER_STATE.lastUpdated = new Date();
         localStorage.setItem('gastosapp_cad_cop_rate', JSON.stringify({
-          rate: CONVERTER_STATE.rateCadToCop,
+          rate,
           timestamp: CONVERTER_STATE.lastUpdated.toISOString()
         }));
-
         updateConverterUI();
         calculateConversion();
-        renderAll();
+        renderAll(); // los montos en CAD dependen de la tasa
         if (isManualRefresh) {
-          showToast(`Cotización actualizada: 1 CAD = $${Math.round(CONVERTER_STATE.rateCadToCop).toLocaleString('es-CO')} COP`);
+          showToast(`Cotización actualizada: 1 CAD = $${Math.round(rate).toLocaleString('es-CO')} COP`);
         }
         return;
-      }
-    } catch (err2) {
-      console.error('Error al consultar tasas de cambio:', err2);
-      if (isManualRefresh) {
-        showToast('No se pudo actualizar la tasa; usando última tasa guardada.');
+      } catch (err) {
+        console.warn(`No se pudo obtener la tasa de ${url}:`, err);
       }
     }
+    if (isManualRefresh) showToast('No se pudo actualizar la tasa; usando última tasa guardada.', 'info');
   } finally {
     CONVERTER_STATE.isLoading = false;
     if (refreshIcon) {
