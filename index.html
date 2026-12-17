@@ -687,15 +687,19 @@
             <span class="text-[11px] text-on-surface-variant">Ver</span>
             <select id="statConceptMacro" class="w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 text-body-sm text-on-surface"></select>
           </label>
+          <label id="statSubBox" class="hidden flex flex-col gap-1">
+            <span class="text-[11px] text-on-surface-variant">Subcategoría</span>
+            <select id="statConceptSub" class="w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 text-body-sm text-on-surface"></select>
+          </label>
           <div id="statConceptPicker">
-            <span class="text-[11px] text-on-surface-variant block mb-1">Conceptos</span>
+            <span id="statPickerLabel" class="text-[11px] text-on-surface-variant block mb-1">Conceptos</span>
             <details id="statConceptDetails" class="group rounded-lg border border-outline-variant bg-surface">
               <summary class="flex items-center justify-between gap-2 px-3 py-2 cursor-pointer list-none text-body-sm text-on-surface [&::-webkit-details-marker]:hidden">
                 <span id="statConceptSummary" class="truncate"></span>
                 <span class="material-symbols-outlined text-[20px] transition-transform group-open:rotate-180">expand_more</span>
               </summary>
               <div class="border-t border-outline-variant">
-                <button type="button" id="statConceptAll" class="w-full text-left px-3 py-2 text-[12px] font-semibold text-secondary hover:bg-surface-container-low">Todos</button>
+                <button type="button" id="statConceptAll" class="w-full text-left px-3 py-2 text-[12px] font-semibold text-secondary hover:bg-surface-container-low">Todas</button>
                 <div id="statConceptChips" class="max-h-56 overflow-y-auto"></div>
               </div>
             </details>
@@ -800,8 +804,9 @@
           </div>
         </div>
 
+        <div id="accAlert" role="alert" class="hidden p-3 rounded-xl bg-error-container text-[12px]"></div>
         <div id="accNote" class="hidden p-3 rounded-xl bg-surface-container text-[12px] text-on-surface-variant space-y-1"></div>
-        <details class="group bg-surface-container-lowest rounded-xl shadow-xs">
+        <details id="accReconcile" class="group bg-surface-container-lowest rounded-xl shadow-xs scroll-mt-24">
           <summary class="flex items-center justify-between gap-2 p-3 cursor-pointer list-none text-label-lg font-semibold text-on-surface [&::-webkit-details-marker]:hidden">
             <span class="flex items-center gap-1.5"><span class="material-symbols-outlined text-[18px] text-secondary">help</span>¿Por qué no es igual a ingresos − gastos?</span>
             <span class="material-symbols-outlined text-[20px] text-outline transition-transform group-open:rotate-180">expand_more</span>
@@ -890,7 +895,8 @@
           <span class="text-[10px] leading-tight tracking-tight whitespace-nowrap">Movimientos</span>
         </a>
 
-        <a class="flex flex-col items-center justify-center flex-1 min-w-0 min-h-[44px] gap-0.5 text-on-surface-variant hover:text-on-surface transition-colors" data-path="cuentas" href="#">
+        <a class="relative flex flex-col items-center justify-center flex-1 min-w-0 min-h-[44px] gap-0.5 text-on-surface-variant hover:text-on-surface transition-colors" data-path="cuentas" href="#">
+          <span id="navCuentasDot" class="hidden absolute top-0.5 left-1/2 ml-2 w-2.5 h-2.5 rounded-full bg-error ring-2 ring-surface-container-lowest" aria-label="Hay una diferencia en las cuentas"></span>
           <span class="material-symbols-outlined text-[24px]">credit_card</span>
           <span class="text-[10px] leading-tight tracking-tight whitespace-nowrap">Cuentas</span>
         </a>

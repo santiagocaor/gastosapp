@@ -29,6 +29,8 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - **Ajustar al saldo real**: si el banco muestra otro saldo (o, en crédito, otra deuda), lo escribes y la app registra la diferencia como «Ajuste de saldo» con fecha de hoy, para que la cuenta quede igual al banco. Se guarda en la pestaña Transferencias (contraparte *Ajuste de saldo*), no cuenta como gasto ni ingreso y se puede borrar.
   - Cada cuenta muestra sus movimientos desde el saldo inicial y un acceso a *Movimientos* filtrado por esa cuenta. Los registros anteriores a las cuentas no tienen cuenta y no cuentan en los saldos hasta que los edites y elijas una.
   - **¿Por qué no es igual a ingresos − gastos?**: cuadre fila por fila desde los ingresos − gastos de todo el historial hasta el saldo en cuentas: movimientos sin cuenta, en cuentas inactivas o que ya no existen, anteriores a la fecha del saldo inicial (ya están en ese saldo), saldos iniciales, ajustes de saldo y transferencias con cuentas fuera del cálculo. Inicio y Cuentas avisan cuántos movimientos no tienen una cuenta activa.
+  - **Alerta de diferencia**: si el saldo en cuentas no es igual a saldos iniciales + ingresos − gastos (por movimientos sin cuenta o en cuentas inactivas, ajustes de saldo o transferencias con cuentas fuera del cálculo), Cuentas muestra un aviso en rojo con el monto y las causas, y la pestaña Cuentas lleva un punto rojo. Las cuentas con ajustes de saldo muestran «ajustada ±monto».
+  - Cada cuenta lleva el color y las iniciales de su banco (Nu, RBC, Caja Social, Wealthsimple, Scotiabank, Canadian Tire), con un icono pequeño de débito o crédito.
 - 🔁 **Movimientos recurrentes** (arriendo, nómina, suscripciones, cuota de la TC)
   - 🔔 *Proponer*: cada mes aparece en Inicio para **Registrar**, revisarlo (✏️) u **Omitir**.
   - ⚡ *Automático*: se registra solo el día indicado (si no abriste la app, se ponen al día los meses vencidos, hasta 12).
@@ -45,7 +47,7 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - Gasto total con la comparación contra el periodo anterior (por ejemplo «↓ 9% vs. noviembre»), ingresos, ahorro neto y promedio por día.
   - **En qué se va el dinero**: donut por macro-categoría; al tocar una se ve el reparto por subcategoría, y al tocar una subcategoría, por concepto. La flecha vuelve un nivel atrás.
   - **Últimos 6 meses**: barras de ingresos vs. gastos con el valor sobre cada barra.
-  - **Evolución**: una línea por macro-categoría con el gasto de cada mes (máximo 12, desde el primer registro) y el promedio mensual. Al elegir una categoría, la gráfica pasa a sus conceptos y una lista con casillas elige cuáles dibujar (quedan marcados los 3 con más gasto).
+  - **Evolución**: una línea por macro-categoría con el gasto de cada mes (máximo 12, desde el primer registro) y el promedio mensual. Al elegir una categoría, la gráfica pasa a sus subcategorías; al elegir además una subcategoría, a sus conceptos. Una lista con casillas elige qué líneas dibujar (quedan marcadas las 3 con más gasto).
   - **Dónde más gastas**: top 5 de conceptos del periodo.
   - El seguimiento de límites está en la pestaña Presupuesto.
 - 🧾 **Movimientos**

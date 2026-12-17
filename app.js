@@ -321,6 +321,20 @@ function defaultAccounts() {
   return CUENTAS_NOMBRES.map(nombre => ({ nombre, tipo: accountTypeFromName(nombre), titular: accountOwnerFromName(nombre), saldo: 0, fecha: '', activa: true }));
 }
 
+// Color e iniciales de cada banco, según el nombre de la cuenta (sin imágenes: funciona sin conexión)
+const BANCOS = [
+  { match: /\bnu\b/, sigla: 'Nu', bg: '#820AD1', fg: '#ffffff' },
+  { match: /royal bank|\brbc\b/, sigla: 'RBC', bg: '#005DAA', fg: '#FFD200' },
+  { match: /caja social/, sigla: 'BCS', bg: '#003B7A', fg: '#ffffff' },
+  { match: /wealthsimple/, sigla: 'WS', bg: '#1D1D1B', fg: '#ffffff' },
+  { match: /scotia/, sigla: 'S', bg: '#EC111A', fg: '#ffffff' },
+  { match: /canadian tire|\bctfs\b/, sigla: 'CT', bg: '#C8102E', fg: '#ffffff' }
+];
+function bankOf(nombre) {
+  const t = normalizeText(nombre);
+  return BANCOS.find(b => b.match.test(t)) || null;
+}
+
 // Nombre corto: "Debito Nu - Lina" → "Nu débito"
 function accountShortName(nombre) {
   const m = String(nombre || '').match(/^(debito|débito|credito|crédito)\s+(.+?)(\s-\s.*)?$/i);
@@ -665,7 +679,10 @@ class AppState {
       counts[k] += 1;
     });
     Object.keys(rows).forEach(k => { rows[k] = r(rows[k]); });
-    return { rows, counts, neto: this.accountsTotals().neto };
+    // Diferencia que no viene de los saldos iniciales ni de las fechas de inicio: movimientos
+    // fuera de las cuentas, ajustes de saldo y transferencias con cuentas fuera del cálculo
+    const diff = r(rows.sinCuenta + rows.otraCuenta + rows.ajustes + rows.transf);
+    return { rows, counts, neto: this.accountsTotals().neto, diff };
   }
 
   // Movimientos que no entran en ningún saldo: sin cuenta, o con una cuenta inactiva o que ya no existe
@@ -1735,6 +1752,11 @@ function initActions() {
         renderStatisticsView();
         break;
       case 'stats-shift': shiftStatsPeriod(Number(d.dir)); break;
+      case 'open-reconcile': {
+        const det = document.getElementById('accReconcile');
+        if (det) { det.open = true; det.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+        break;
+      }
       case 'stats-donut':
         ui.statsDonutMacro = d.macro || '';
         ui.statsDonutSub = d.sub || '';
@@ -2316,15 +2338,29 @@ function accountRowsHtml(acc) {
   const balText = formatCurrency(credit ? Math.abs(bal) : bal, 'CAD');
   const balLabel = credit ? (bal > 0.004 ? 'Debes' : bal < -0.004 ? 'A favor' : 'Sin deuda') : 'Disponible';
   const balColor = credit ? (bal > 0.004 ? 'text-error' : 'text-secondary') : (bal < -0.004 ? 'text-error' : 'text-on-surface');
+  const bank = bankOf(acc.nombre);
+  // Ajustes de saldo de esta cuenta: el saldo de la app no cuadraba con el banco
+  const ajustes = movs.filter(m => m.item.cuentaOrigen === AJUSTE_SALDO || m.item.cuentaDestino === AJUSTE_SALDO);
+  const ajusteTotal = ajustes.reduce((a, m) => a + (credit ? -m.signed : m.signed), 0);
+  const badge = bank
+    ? `<span class="relative w-10 h-10 rounded-full flex items-center justify-center shrink-0 font-bold ${bank.sigla.length > 2 ? 'text-[11px]' : 'text-[14px]'} tracking-tight" style="background:${bank.bg};color:${bank.fg}" aria-hidden="true">${escapeHtml(bank.sigla)}
+        <span class="absolute -bottom-1 -right-1.5 w-[18px] h-[18px] rounded-full bg-surface-container-lowest flex items-center justify-center shadow-xs">
+          <span class="material-symbols-outlined text-[12px] ${credit ? 'text-error' : 'text-primary'}">${t.icon}</span>
+        </span>
+      </span>`
+    : `<span class="w-10 h-10 rounded-full ${credit ? 'bg-error-container/50 text-error' : acc.tipo === 'efectivo' ? 'bg-secondary-container/60 text-secondary' : 'bg-primary/10 text-primary'} flex items-center justify-center shrink-0">
+        <span class="material-symbols-outlined text-[20px]">${t.icon}</span>
+      </span>`;
+  const ajusteChip = ajustes.length
+    ? `<span class="text-[11px] text-error font-semibold truncate" title="Ajustes de saldo registrados en esta cuenta">Ajustada ${ajusteTotal < 0 ? '−' : '+'}${formatCurrency(Math.abs(ajusteTotal), 'CAD')}</span>`
+    : '';
   const head = `
     <button type="button" data-action="toggle-account" data-account="${escapeHtml(acc.nombre)}" class="w-full flex items-center justify-between gap-3 p-3 text-left" aria-expanded="${open}">
       <span class="flex items-center gap-3 min-w-0">
-        <span class="w-10 h-10 rounded-full ${credit ? 'bg-error-container/50 text-error' : acc.tipo === 'efectivo' ? 'bg-secondary-container/60 text-secondary' : 'bg-primary/10 text-primary'} flex items-center justify-center shrink-0">
-          <span class="material-symbols-outlined text-[20px]">${t.icon}</span>
-        </span>
+        ${badge}
         <span class="flex flex-col min-w-0">
           <span class="text-body-md font-semibold text-on-surface truncate">${escapeHtml(accountShortName(acc.nombre))}</span>
-          <span class="text-[11px] text-on-surface-variant truncate">${t.label}${acc.titular ? ` · ${escapeHtml(acc.titular)}` : ''} · ${movs.length} mov.</span>
+          <span class="text-[11px] text-on-surface-variant truncate">${t.label}${acc.titular ? ` · ${escapeHtml(acc.titular)}` : ''} · ${movs.length} mov.</span>${ajusteChip}
         </span>
       </span>
       <span class="flex items-center gap-1 shrink-0">
@@ -2335,7 +2371,8 @@ function accountRowsHtml(acc) {
         <span class="material-symbols-outlined text-[20px] text-outline transition-transform ${open ? 'rotate-180' : ''}">expand_more</span>
       </span>
     </button>`;
-  if (!open) return `<div class="bg-surface-container-lowest rounded-xl shadow-xs">${head}</div>`;
+  const edge = bank ? ` style="border-left:4px solid ${bank.bg}"` : '';
+  if (!open) return `<div class="bg-surface-container-lowest rounded-xl shadow-xs overflow-hidden"${edge}>${head}</div>`;
 
   const rows = movs.slice(0, 30).map(({ kind, item, signed }) => {
     const shown = credit ? -signed : signed; // en crédito, pagar (reduce deuda) se ve en positivo
@@ -2364,7 +2401,7 @@ function accountRowsHtml(acc) {
   const fd = isIsoDate(acc.fecha) ? formatDisplayDate(acc.fecha) : '';
   const since = !fd ? 'desde el primer registro' : /^(hoy|ayer)$/i.test(fd) ? `desde ${fd.toLowerCase()}` : `desde el ${fd}`;
   return `
-    <div class="bg-surface-container-lowest rounded-xl shadow-xs">
+    <div class="bg-surface-container-lowest rounded-xl shadow-xs overflow-hidden"${edge}>
       ${head}
       <div class="px-3 pb-3 space-y-3">
         <div class="bg-surface-container-low rounded-lg p-2.5 space-y-2">
@@ -2441,7 +2478,33 @@ function renderAccountsView() {
 function renderAccountsReconcile() {
   const box = document.getElementById('accReconcileRows');
   if (!box) return;
-  const { rows, counts, neto } = state.accountsReconcile();
+  const { rows, counts, neto, diff } = state.accountsReconcile();
+
+  // Alerta: hay una diferencia entre ingresos − gastos y el saldo en cuentas
+  const alert = document.getElementById('accAlert');
+  const hasDiff = Math.abs(diff) >= 0.01;
+  document.getElementById('navCuentasDot')?.classList.toggle('hidden', !hasDiff);
+  if (alert) {
+    alert.classList.toggle('hidden', !hasDiff);
+    if (hasDiff) {
+      const pl = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+      const causes = [
+        counts.sinCuenta && `${pl(counts.sinCuenta, 'movimiento', 'movimientos')} sin cuenta`,
+        counts.otraCuenta && `${pl(counts.otraCuenta, 'movimiento', 'movimientos')} en cuentas inactivas o que ya no existen`,
+        counts.ajustes && `${pl(counts.ajustes, 'ajuste', 'ajustes')} de saldo`,
+        counts.transf && `${pl(counts.transf, 'transferencia', 'transferencias')} con cuentas fuera del cálculo`
+      ].filter(Boolean);
+      alert.innerHTML = `
+        <div class="flex items-start gap-2">
+          <span class="material-symbols-outlined text-[20px] text-error shrink-0">warning</span>
+          <div class="min-w-0 space-y-1">
+            <p class="font-bold text-on-error-container">Hay una diferencia de ${diff < 0 ? '−' : '+'}${formatCurrency(Math.abs(diff), 'CAD')}</p>
+            <p class="text-on-error-container/90">El saldo en cuentas no es igual a saldos iniciales + ingresos − gastos por: ${escapeHtml(causes.join(', '))}.</p>
+            <button type="button" data-action="open-reconcile" class="font-semibold text-error underline underline-offset-2">Ver el cuadre</button>
+          </div>
+        </div>`;
+    }
+  }
   const n = k => (counts[k] ? ` (${counts[k]})` : '');
   const lines = [
     ['Ingresos − gastos de todo el historial', rows.total, true],
@@ -2453,8 +2516,8 @@ function renderAccountsReconcile() {
     [`Transferencias con cuentas fuera del cálculo${n('transf')}`, rows.transf]
   ].filter(([, v, always]) => always || Math.abs(v) >= 0.005);
   const sum = lines.reduce((a, [, v]) => a + v, 0);
-  const diff = Math.round((neto - sum) * 100) / 100;
-  if (Math.abs(diff) >= 0.005) lines.push(['Redondeo', diff]);
+  const rounding = Math.round((neto - sum) * 100) / 100;
+  if (Math.abs(rounding) >= 0.005) lines.push(['Redondeo', rounding]);
   const money = v => `${v < 0 ? '−' : '+'} ${formatCurrency(Math.abs(v), 'CAD')}`;
   box.innerHTML = lines.map(([label, v], i) => `
       <div class="flex items-start justify-between gap-3">
@@ -3471,7 +3534,8 @@ function lineChartHtml(keys, series, aria) {
 }
 
 // Evolución por concepto: se elige la macro-categoría y qué conceptos dibujar
-const conceptTrend = { macro: '', picked: null, forMacro: null, touched: false }; // macro '' = todas las categorías
+// Evolución en tres niveles: todas las macro-categorías → subcategorías de una macro → conceptos de una subcategoría
+const conceptTrend = { macro: '', sub: '', picked: null, forKey: null, touched: false }; // '' = todas
 const CONCEPT_COLORS = ['#00342b', '#e07b00', '#2563eb', '#b91c1c', '#7c3aed', '#0f766e', '#c026d3', '#65a30d', '#0891b2', '#a16207'];
 const conceptOf = g => g.concepto || g.subcategoria || 'Sin concepto';
 
@@ -3500,10 +3564,13 @@ function renderConceptTrend() {
     chart.innerHTML = `<p class="text-body-sm text-on-surface-variant text-center py-4">Aún no hay gastos registrados.</p>`;
     return;
   }
+  const subSelect = document.getElementById('statConceptSub');
+  const subBox = document.getElementById('statSubBox');
   if (conceptTrend.macro && !macros.includes(conceptTrend.macro)) conceptTrend.macro = '';
   select.innerHTML = `<option value=""${conceptTrend.macro ? '' : ' selected'}>Todas las categorías</option>` +
-    macros.map(m => `<option value="${escapeHtml(m)}"${m === conceptTrend.macro ? ' selected' : ''}>${escapeHtml(m)} por concepto</option>`).join('');
+    macros.map(m => `<option value="${escapeHtml(m)}"${m === conceptTrend.macro ? ' selected' : ''}>${escapeHtml(m)}</option>`).join('');
   picker?.classList.toggle('hidden', !conceptTrend.macro);
+  subBox?.classList.toggle('hidden', !conceptTrend.macro);
 
   // Todas: una línea por macro-categoría con su gasto de cada mes
   if (!conceptTrend.macro) {
@@ -3516,15 +3583,33 @@ function renderConceptTrend() {
     return;
   }
 
-  // Conceptos de esa categoría, de mayor a menor gasto
+  // Subcategorías de esa macro, de mayor a menor gasto
+  const subOf = g => g.subcategoria || SIN_SUB;
+  const byKey = (items, keyOf) => {
+    const sums = {};
+    items.forEach(g => { const k = keyOf(g); sums[k] = (sums[k] || 0) + itemCOP(g); });
+    return Object.keys(sums).sort((a, b) => sums[b] - sums[a]);
+  };
   const inMacro = gastos.filter(g => g.macroCategoria === conceptTrend.macro);
-  const conceptSum = {};
-  inMacro.forEach(g => { const c = conceptOf(g); conceptSum[c] = (conceptSum[c] || 0) + itemCOP(g); });
-  const concepts = Object.keys(conceptSum).sort((a, b) => conceptSum[b] - conceptSum[a]);
-  // Al cambiar de categoría (o si lo elegido ya no existe) se vuelven a marcar los 3 que más gasto tienen
-  if (conceptTrend.forMacro !== conceptTrend.macro || !conceptTrend.picked) {
+  const subs = byKey(inMacro, subOf);
+  if (conceptTrend.sub && !subs.includes(conceptTrend.sub)) conceptTrend.sub = '';
+  if (subSelect) {
+    subSelect.innerHTML = `<option value=""${conceptTrend.sub ? '' : ' selected'}>Todas (por subcategoría)</option>` +
+      subs.map(x => `<option value="${escapeHtml(x)}"${x === conceptTrend.sub ? ' selected' : ''}>${escapeHtml(x)}</option>`).join('');
+  }
+
+  // Líneas: subcategorías de la macro o, con una subcategoría elegida, sus conceptos
+  const bySub = !conceptTrend.sub;
+  const scope = bySub ? inMacro : inMacro.filter(g => subOf(g) === conceptTrend.sub);
+  const keyOf = bySub ? subOf : conceptOf;
+  const concepts = byKey(scope, keyOf);
+  const noun = bySub ? 'subcategorías' : 'conceptos';
+  setText('statPickerLabel', bySub ? 'Subcategorías' : 'Conceptos');
+  // Al cambiar de categoría o subcategoría se vuelven a marcar los 3 que más gasto tienen
+  const forKey = conceptTrend.macro + '|' + conceptTrend.sub;
+  if (conceptTrend.forKey !== forKey || !conceptTrend.picked) {
     conceptTrend.picked = new Set(concepts.slice(0, 3));
-    conceptTrend.forMacro = conceptTrend.macro;
+    conceptTrend.forKey = forKey;
   }
   conceptTrend.picked = new Set([...conceptTrend.picked].filter(c => concepts.includes(c)));
   // Si los datos cambiaron y ya no queda nada marcado (sin que el usuario lo haya vaciado), se vuelven a marcar los 3 principales
@@ -3532,7 +3617,7 @@ function renderConceptTrend() {
   const colorOf = c => CONCEPT_COLORS[concepts.indexOf(c) % CONCEPT_COLORS.length];
 
   // Lista desplegable con casillas; solo se reconstruye si cambió la categoría o sus conceptos (así no pierde el scroll ni se cierra)
-  const listKey = conceptTrend.macro + '|' + concepts.join('|');
+  const listKey = forKey + '|' + concepts.join('|');
   if (chips.dataset.key !== listKey) {
     chips.dataset.key = listKey;
     chips.innerHTML = concepts.map(c => `
@@ -3544,24 +3629,30 @@ function renderConceptTrend() {
   }
   chips.querySelectorAll('input[data-concept]').forEach(i => { i.checked = conceptTrend.picked.has(i.dataset.concept); });
   const nPicked = conceptTrend.picked.size;
-  setText('statConceptSummary', nPicked === 0 ? 'Elige conceptos' : nPicked === concepts.length ? `Todos (${nPicked})` : nPicked === 1 ? [...conceptTrend.picked][0] : `${nPicked} de ${concepts.length} conceptos`);
+  setText('statConceptSummary', nPicked === 0 ? `Elige ${noun}` : nPicked === concepts.length ? `${bySub ? 'Todas' : 'Todos'} (${nPicked})` : nPicked === 1 ? [...conceptTrend.picked][0] : `${nPicked} de ${concepts.length} ${noun}`);
   const allBtn = document.getElementById('statConceptAll');
-  if (allBtn) allBtn.textContent = nPicked === concepts.length ? 'Ninguno' : 'Todos';
+  if (allBtn) allBtn.textContent = nPicked === concepts.length ? (bySub ? 'Ninguna' : 'Ninguno') : (bySub ? 'Todas' : 'Todos');
 
-  setText('statSpendAvg', `Prom. ${state.formatMoney(sumValor(inMacro) / keys.length, { compact: true })}/mes`);
+  setText('statSpendAvg', `Prom. ${state.formatMoney(sumValor(scope) / keys.length, { compact: true })}/mes`);
   const series = concepts.filter(c => conceptTrend.picked.has(c)).map(c => ({
-    m: c,
+    m: bySub ? c : shortConcept(c),
     color: colorOf(c),
-    vals: keys.map(k => sumValor(inMacro.filter(g => conceptOf(g) === c && g.fecha && g.fecha.slice(0, 7) === k)))
+    vals: keys.map(k => sumValor(scope.filter(g => keyOf(g) === c && g.fecha && g.fecha.slice(0, 7) === k)))
   }));
   chart.innerHTML = series.length
-    ? lineChartHtml(keys, series, `Evolución de ${conceptTrend.macro} por concepto`)
-    : `<p class="text-body-sm text-on-surface-variant text-center py-4">Elige al menos un concepto.</p>`;
+    ? lineChartHtml(keys, series, `Evolución de ${bySub ? conceptTrend.macro + ' por subcategoría' : conceptTrend.sub + ' por concepto'}`)
+    : `<p class="text-body-sm text-on-surface-variant text-center py-4">Elige al menos una opción.</p>`;
 }
 
 function initConceptTrend() {
   document.getElementById('statConceptMacro')?.addEventListener('change', e => {
     conceptTrend.macro = e.target.value;
+    conceptTrend.sub = '';
+    conceptTrend.touched = false;
+    renderConceptTrend();
+  });
+  document.getElementById('statConceptSub')?.addEventListener('change', e => {
+    conceptTrend.sub = e.target.value;
     conceptTrend.touched = false;
     renderConceptTrend();
   });
