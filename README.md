@@ -9,7 +9,7 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
 ## ✨ Características
 
 - 📊 **Inicio**
-  - **Saldo en cuentas** (con modo privacidad): el mismo total de la pestaña Cuentas, en CAD (disponible en débito y efectivo menos la deuda de las tarjetas); al tocarlo se abre Cuentas. Debajo, el resultado del mes, ingresos y gastos del mes y tasa de ahorro, y cuántos movimientos sin cuenta quedan fuera del saldo.
+  - **Saldo en cuentas** (con modo privacidad) como número principal: el mismo de la pestaña Cuentas, en CAD (débito y efectivo menos la deuda de las tarjetas); al tocarlo se abre Cuentas. Debajo, la barra del presupuesto del mes y, en *Detalle* (plegable), el resultado del mes, ingresos, gastos y tasa de ahorro.
   - Selector de mes para revisar meses anteriores. Movimientos, Estadísticas y Presupuesto tienen el mismo selector arriba (‹ Noviembre 2026 ›) y comparten el mes: cambiarlo en una pantalla lo cambia en todas; tocar el nombre vuelve al mes actual.
   - Barra de presupuesto global con lo que queda y los días restantes del mes.
   - Recurrentes por confirmar, conversor de divisas plegable y los últimos 5 movimientos.
@@ -55,11 +55,11 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - Límites mensuales editables en línea por macro-categoría, estado de cada uno y proyección de cierre de mes.
   - **Límite por concepto**: al abrir una macro-categoría aparecen sus subcategorías y conceptos (los mismos de Registrar), cada concepto con su campo de límite mensual, lo gastado en el mes y su barra. La subcategoría compara lo gastado en sus conceptos con límite contra la suma de esos límites (con barra y lo que queda), y la macro-categoría también; lo gastado en conceptos sin límite se muestra aparte («+ X sin límite») y no cuenta contra el presupuesto, ni en el total, ni en Inicio, ni en las alertas. Si ninguno de sus conceptos tiene límite, la macro-categoría usa su límite general (editable como antes) y cuenta todo su gasto.
   - Con el script v7 los límites se guardan en la pestaña **Presupuestos** de la hoja y se comparten entre dispositivos; desde la v9 también los límites por concepto.
-  - Catálogo de subcategorías y conceptos dentro de cada categoría, con buscador; toca un concepto para registrarlo.
+  - Buscador de conceptos; toca un concepto para registrarlo.
   - **Conceptos propios**: botón *Concepto* para añadir conceptos, subcategorías y macro-categorías nuevas.
-  - **Editar catálogo**: renombra (✏️) o elimina (🗑️) macro-categorías, subcategorías y conceptos desde la app. Renombrar también cambia los gastos ya registrados, sus límites y los recurrentes; si el nombre ya existe, se combinan. Si lo que eliminas tiene gastos, eliges a dónde moverlos (sus subcategorías o conceptos pasan al destino). Con Google Sheets se aplica también en BDGastos y en *Registro de Gastos* (script v10).
+  - **Categorías y conceptos** (en *Ajustes*): renombra (✏️) o elimina (🗑️) macro-categorías, subcategorías y conceptos desde la app. Renombrar también cambia los gastos ya registrados, sus límites y los recurrentes; si el nombre ya existe, se combinan. Si lo que eliminas tiene gastos, eliges a dónde moverlos (sus subcategorías o conceptos pasan al destino). Con Google Sheets se aplica también en BDGastos y en *Registro de Gastos* (script v10).
   - Los conceptos largos se muestran con un nombre corto (p. ej. “Restaurantes y bares”); en la hoja se guarda el nombre completo.
-- 🔔 **Alertas** de categorías cerca del tope o excedidas, gastos mayores que ingresos y registros sin sincronizar.
+- 🔔 **Alertas** (campana) de categorías cerca del tope o excedidas, gastos mayores que ingresos y registros que la hoja rechazó. Los avisos técnicos (cambios sin sincronizar, actualizar el Apps Script) están en *Ajustes*, marcados con un punto en el engranaje.
 - 💱 **Conversor COP ⇄ CAD** con tasa de mercado en vivo (es la tasa que usan los registros en CAD) (open.er-api.com, con respaldo en exchangerate-api.com).
 - 💾 **Datos**
   - Todo se guarda en el navegador (`localStorage`); con Google Sheets conectado, los movimientos, presupuestos y recurrentes también quedan en la hoja.
@@ -138,7 +138,7 @@ Opcional: pon una clave en `CONFIG.TOKEN` y escríbela en el campo *Clave del sc
 
 ### Catálogo editable desde la app (v10)
 
-- *Presupuesto → Editar catálogo* cambia la pestaña **BDGastos**: agregar, renombrar y eliminar macro-categorías, subcategorías y conceptos.
+- *Ajustes → Categorías y conceptos de gastos* cambia la pestaña **BDGastos**: agregar, renombrar y eliminar macro-categorías, subcategorías y conceptos.
 - Renombrar cambia también las filas de *Registro de Gastos* con ese nombre; si el nombre nuevo ya existe, se combinan y se quitan las filas repetidas de BDGastos. Los presupuestos y recurrentes los actualiza la app.
 - El script no elimina nada que tenga gastos en la hoja: la app primero los mueve al destino que elijas.
 - Sin conexión, los cambios quedan en cola y se envían en orden. Con un script anterior a la v10 el catálogo se sigue editando en la hoja.

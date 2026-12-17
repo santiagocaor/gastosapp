@@ -875,7 +875,7 @@ class AppState {
   pushConfigSoon() {
     if (!this.supportsConfig() || !navigator.onLine) return;
     clearTimeout(this._configTimer);
-    this._configTimer = setTimeout(() => this.pushConfig().then(() => renderNotifications()), 300);
+    this._configTimer = setTimeout(() => this.pushConfig().then(() => { renderNotifications(); renderSettingsNotices(); }), 300);
   }
 
   // Envía borrados, presupuestos y recurrentes pendientes (uno a la vez, en orden)
@@ -1459,7 +1459,7 @@ const ui = {
   taxOpen: false,
   mov: { q: '', type: 'all', cat: 'all', concept: 'all', period: 'mes' }, // filtros de la pestaña Movimientos
   openAccount: null, // cuenta desplegada en la pestaña Cuentas
-  catEdit: false,    // modo "Editar catálogo" en Presupuesto
+  catalogOpen: new Set(), // macro-categorías desplegadas en Ajustes → Categorías
   catEditing: null   // { mode: 'rename' | 'move', path } en el modal de edición del catálogo
 };
 
@@ -1677,10 +1677,15 @@ function initActions() {
         renderBudgetsView();
         break;
       case 'remove-concept': removeCustomConcept(d.macro, d.sub, d.concepto); break;
-      case 'toggle-cat-edit':
-        if (!ui.catEdit && catalogNotEditable()) break;
-        ui.catEdit = !ui.catEdit;
-        renderBudgetsView();
+      case 'open-catalog':
+        closeModal('sheetsConfigModal');
+        renderCatalogModal();
+        openModal('catalogModal');
+        break;
+      case 'toggle-catalog-macro':
+        if (ui.catalogOpen.has(d.macro)) ui.catalogOpen.delete(d.macro);
+        else ui.catalogOpen.add(d.macro);
+        renderCatalogModal();
         break;
       case 'cat-rename': openCatalogEdit('rename', pathFromDataset(d)); break;
       case 'cat-delete': startCatalogDelete(pathFromDataset(d)); break;
@@ -1839,8 +1844,10 @@ function renderAll() {
   renderStatisticsView();
   renderNotifications();
   renderSettingsStatus();
+  renderSettingsNotices();
   renderRecurringCard();
   if (document.getElementById('recurringModal')?.classList.contains('open')) renderRecurringModal();
+  if (document.getElementById('catalogModal')?.classList.contains('open')) renderCatalogModal();
   renderCurrencyLabels();
   renderConverterToggle();
 }
@@ -1858,9 +1865,7 @@ function renderCurrencyLabels() {
   const cur = displayCurrency();
   setText('displayCurrencyLabel', cur);
   setText('statCurrencyLabel', cur);
-  setText('budgetCurrencyNote', cur === 'CAD'
-    ? 'Montos en CAD. Los gastos hechos en COP se convierten con la tasa de hoy.'
-    : 'Montos en COP. Los gastos hechos en CAD se muestran con la tasa del día en que se registraron.');
+  setText('budgetCurrencyNote', `Montos en ${cur}.`);
 }
 
 function setText(id, text) {
@@ -2313,7 +2318,7 @@ function accountRowsHtml(acc) {
             <input type="date" data-account-fecha="${escapeHtml(acc.nombre)}" value="${isIsoDate(acc.fecha) ? acc.fecha : localISODate()}" class="flex-1 min-w-0 h-9 px-2 rounded-lg bg-surface-container-lowest border border-slate-200 text-body-sm" aria-label="Fecha del saldo"/>
             <button type="button" data-action="save-account-start" data-account="${escapeHtml(acc.nombre)}" class="h-9 px-3 rounded-lg bg-primary text-on-primary text-label-md font-semibold">Guardar</button>
           </div>
-          <p class="text-[11px] text-on-surface-variant">${credit ? 'Lo que debes en la tarjeta' : 'Lo que hay en la cuenta'} ese día, antes de los movimientos de esa fecha. Desde ahí suman y restan los movimientos registrados en la app.</p>
+          <p class="text-[11px] text-on-surface-variant">${credit ? 'Lo que debías' : 'Lo que tenías'} al empezar ese día.</p>
         </div>
         <div class="bg-surface-container-low rounded-lg p-2.5 space-y-2">
           <span class="text-[12px] font-semibold text-on-surface block">${credit ? 'Ajustar a la deuda real' : 'Ajustar al saldo real'} (CAD)</span>
@@ -2321,7 +2326,7 @@ function accountRowsHtml(acc) {
             <input type="number" inputmode="decimal" step="any" data-account-real="${escapeHtml(acc.nombre)}" placeholder="${Math.abs(bal).toFixed(2)}" class="flex-1 min-w-0 h-9 px-2 rounded-lg bg-surface-container-lowest border border-slate-200 text-body-sm" aria-label="${credit ? 'Deuda real' : 'Saldo real'}"/>
             <button type="button" data-action="adjust-account" data-account="${escapeHtml(acc.nombre)}" class="h-9 px-3 rounded-lg bg-primary text-on-primary text-label-md font-semibold">Ajustar</button>
           </div>
-          <p class="text-[11px] text-on-surface-variant">Escribe ${credit ? 'lo que debes hoy según el banco' : 'el saldo de hoy según el banco'}. La diferencia queda como «${AJUSTE_SALDO}» con fecha de hoy: no cuenta como gasto ni ingreso y puedes borrarla.</p>
+          <p class="text-[11px] text-on-surface-variant">Escribe ${credit ? 'lo que debes hoy según el banco' : 'el saldo de hoy según el banco'}; la diferencia no cuenta como gasto.</p>
         </div>
         <div class="flex gap-2">
           <button type="button" data-action="open-transfer" data-account="${escapeHtml(acc.nombre)}" class="flex-1 h-9 rounded-lg border border-outline-variant text-label-md font-semibold text-secondary flex items-center justify-center gap-1"><span class="material-symbols-outlined text-[18px]">swap_horiz</span>${credit ? 'Pagar tarjeta' : 'Transferir'}</button>
@@ -2367,8 +2372,7 @@ function renderAccountsView() {
   const note = document.getElementById('accNote');
   if (note) {
     const parts = [];
-    if (sinCuenta > 0) parts.push(`${sinCuenta} movimiento${sinCuenta === 1 ? '' : 's'} registrado${sinCuenta === 1 ? '' : 's'} antes de las cuentas no tiene${sinCuenta === 1 ? '' : 'n'} cuenta y no cuenta${sinCuenta === 1 ? '' : 'n'} en los saldos. Si quieres, edítalo${sinCuenta === 1 ? '' : 's'} en Movimientos y elige la cuenta.`);
-    if (state.isFullSync() && !state.supportsAccounts()) parts.push('Actualiza el Apps Script a la v8 para guardar en la hoja los saldos iniciales y las transferencias; mientras tanto solo están en este dispositivo.');
+    if (sinCuenta > 0) parts.push(`${sinCuenta} movimiento${sinCuenta === 1 ? '' : 's'} sin cuenta no se incluye${sinCuenta === 1 ? '' : 'n'} en los saldos (edítalo${sinCuenta === 1 ? '' : 's'} en Movimientos para elegirla).`);
     note.innerHTML = parts.map(p => `<p>${escapeHtml(p)}</p>`).join('');
     note.classList.toggle('hidden', parts.length === 0);
   }
@@ -2522,9 +2526,8 @@ function filteredSubcategories(macro, conf, q) {
   return subs.length ? subs : null;
 }
 
-// Botones de renombrar y eliminar (modo "Editar catálogo")
+// Botones de renombrar y eliminar (Ajustes → Categorías)
 function catalogEditButtons(attrs, label) {
-  if (!ui.catEdit) return '';
   return `<span class="flex items-center shrink-0">
       <button type="button" data-action="cat-rename" ${attrs} class="p-1 rounded-full text-on-surface-variant hover:text-primary hover:bg-surface-container" aria-label="Renombrar ${escapeHtml(label)}"><span class="material-symbols-outlined text-[16px] align-middle">edit</span></button>
       <button type="button" data-action="cat-delete" ${attrs} class="p-1 rounded-full text-on-surface-variant hover:text-error hover:bg-error-container/40" aria-label="Eliminar ${escapeHtml(label)}"><span class="material-symbols-outlined text-[16px] align-middle">delete</span></button>
@@ -2549,10 +2552,7 @@ function conceptsBlock(macro, subs, conceptSpent = {}) {
     return `
     <div class="p-2.5 bg-surface-container-lowest rounded-lg shadow-xs space-y-1.5">
       <div class="flex items-center justify-between gap-2">
-        <span class="flex items-center gap-0.5 min-w-0">
-          <span class="text-body-md font-semibold text-on-surface min-w-0 truncate">${escapeHtml(sub)}</span>
-          ${catalogEditButtons(`data-level="2" data-macro="${m}" data-sub="${escapeHtml(sub)}"`, sub)}
-        </span>
+        <span class="text-body-md font-semibold text-on-surface min-w-0 truncate">${escapeHtml(sub)}</span>
         ${head}
       </div>
       ${subLimit > 0 ? `
@@ -2570,7 +2570,6 @@ function conceptsBlock(macro, subs, conceptSpent = {}) {
             <div class="flex items-center justify-between gap-2">
               <span class="flex items-center gap-0.5 min-w-0 ${custom ? 'text-on-secondary-container' : 'text-on-surface'}">
                 <button type="button" data-action="use-concept" ${attrs} class="text-body-sm text-left truncate hover:text-primary" title="${escapeHtml(c)} · tocar para registrar">${escapeHtml(shortConcept(c))}</button>
-                ${ui.catEdit ? catalogEditButtons(`data-level="3" ${attrs}`, c) : custom ? `<button type="button" data-action="remove-concept" ${attrs} class="leading-none text-on-surface-variant hover:text-error shrink-0" aria-label="Quitar concepto"><span class="material-symbols-outlined text-[14px] align-middle">close</span></button>` : ''}
               </span>
               <span class="relative shrink-0">
                 <span class="absolute left-2 top-1/2 -translate-y-1/2 text-outline text-[11px]">${cur}</span>
@@ -2667,6 +2666,7 @@ function saveNewCategory() {
     form.sub = sub;
     form.concepto = concepto;
     ui.openAcc.add(macro);
+    ui.catalogOpen.add(macro);
     state.queueCatalogOp('addCatalog', { type: 'gasto', macro, sub, concepto });
     closeModal('categoryModal');
     renderAll();
@@ -2683,6 +2683,7 @@ function saveNewCategory() {
   form.sub = sub;
   form.concepto = concepto;
   ui.openAcc.add(macro);
+  ui.catalogOpen.add(macro);
   closeModal('categoryModal');
   renderAll();
   renderFormSelectors();
@@ -2830,6 +2831,7 @@ function renameCatalogPath(from, to) {
   const budgetsChanged = mapBudgets(from, to);
   if (from.length === 1) {
     if (ui.openAcc.delete(from[0])) ui.openAcc.add(to[0]);
+    if (ui.catalogOpen.delete(from[0])) ui.catalogOpen.add(to[0]);
     if (sameName(conceptTrend.macro, from[0])) conceptTrend.macro = to[0];
   }
   state.queueCatalogOp('renameCatalog', { from, to });
@@ -2845,6 +2847,56 @@ function deleteCatalogPath(from) {
   state.queueCatalogOp('deleteCatalog', { from });
   if (budgetsChanged) state.markBudgetsDirty();
   else state.save();
+}
+
+// Ajustes → Categorías de gastos: árbol con renombrar y eliminar
+function renderCatalogModal() {
+  const list = document.getElementById('catalogList');
+  if (!list) return;
+  const editable = state.canEditCatalog();
+  setText('catalogHint', editable
+    ? 'Renombrar también cambia los gastos ya registrados. Si eliminas algo con gastos, eliges a dónde moverlos.'
+    : 'Para renombrar o eliminar desde aquí, actualiza el Apps Script a la v10. Mientras tanto se cambian en la hoja (BDGastos).');
+  const cats = getCategorias();
+  list.innerHTML = Object.entries(cats).map(([macro, conf]) => {
+    const m = escapeHtml(macro);
+    const open = ui.catalogOpen.has(macro);
+    const subsEntries = Object.entries(conf.subcategorias);
+    const nConceptos = subsEntries.reduce((a, [, l]) => a + l.length, 0);
+    const subs = subsEntries.map(([sub, conceptos]) => {
+      const sa = `data-macro="${m}" data-sub="${escapeHtml(sub)}"`;
+      return `
+        <div class="bg-surface-container-lowest rounded-lg p-2 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-body-sm font-semibold text-on-surface truncate">${escapeHtml(sub)}</span>
+            ${editable ? catalogEditButtons(`data-level="2" ${sa}`, sub) : ''}
+          </div>
+          ${conceptos.map(c => {
+            const ca = `${sa} data-concepto="${escapeHtml(c)}"`;
+            const action = editable ? catalogEditButtons(`data-level="3" ${ca}`, c)
+              : isCustomConcept(macro, sub, c) ? `<button type="button" data-action="remove-concept" ${ca} class="p-1 text-on-surface-variant hover:text-error shrink-0" aria-label="Quitar concepto"><span class="material-symbols-outlined text-[16px] align-middle">close</span></button>` : '';
+            return `<div class="flex items-center justify-between gap-2 border-t border-slate-100 pt-1">
+              <span class="text-body-sm text-on-surface-variant truncate" title="${escapeHtml(c)}">${escapeHtml(shortConcept(c))}</span>${action}
+            </div>`;
+          }).join('')}
+        </div>`;
+    }).join('');
+    return `
+      <div class="rounded-xl bg-surface-container-low">
+        <div class="flex items-center gap-1 p-2">
+          <button type="button" data-action="toggle-catalog-macro" data-macro="${m}" class="flex-1 flex items-center gap-2 text-left min-w-0" aria-expanded="${open}">
+            <span class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-white" style="background-color: ${conf.color}"><span class="material-symbols-outlined text-[18px]">${conf.icon}</span></span>
+            <span class="flex flex-col min-w-0">
+              <span class="text-body-md font-bold text-on-surface truncate">${m}</span>
+              <span class="text-[11px] text-on-surface-variant">${subsEntries.length} subcategoría${subsEntries.length === 1 ? '' : 's'} · ${nConceptos} concepto${nConceptos === 1 ? '' : 's'}</span>
+            </span>
+            <span class="material-symbols-outlined text-[20px] text-outline ml-auto transition-transform ${open ? 'rotate-180' : ''}">expand_more</span>
+          </button>
+          ${editable ? catalogEditButtons(`data-level="1" data-macro="${m}"`, macro) : ''}
+        </div>
+        ${open ? `<div class="px-2 pb-2 space-y-1.5">${subs}</div>` : ''}
+      </div>`;
+  }).join('');
 }
 
 function catalogNotEditable() {
@@ -2960,8 +3012,6 @@ function saveCatalogEdit() {
 function renderBudgetsView() {
   const container = document.getElementById('budgetList');
   if (!container) return;
-  setText('catEditToggleText', ui.catEdit ? 'Listo' : 'Editar catálogo');
-  document.getElementById('catEditHint')?.classList.toggle('hidden', !ui.catEdit);
 
   const key = ui.viewMonth;
   const b = budgetSummary(key);
@@ -2994,7 +3044,7 @@ function renderBudgetsView() {
     const conf = categorias[macro];
     const subs = filteredSubcategories(macro, conf, q);
     if (!subs) return '';
-    const isOpen = q || ui.catEdit ? true : ui.openAcc.has(macro);
+    const isOpen = q ? true : ui.openAcc.has(macro);
     const limit = state.budgetCOP(macro);
     const spent = macroTotals[macro] || 0;
     const pctRaw = limit > 0 ? (spent / limit) * 100 : 0;
@@ -3026,7 +3076,7 @@ function renderBudgetsView() {
               <span class="material-symbols-outlined text-[22px]">${conf.icon}</span>
             </div>
             <div class="min-w-0">
-              <p class="flex items-center gap-0.5 min-w-0"><span class="text-body-md font-bold text-on-surface truncate">${m}</span>${catalogEditButtons(`data-level="1" data-macro="${m}"`, macro)}</p>
+              <p class="text-body-md font-bold text-on-surface truncate">${m}</p>
               <p class="text-body-sm ${statusClass} truncate">${escapeHtml(status)}</p>
             </div>
           </div>
@@ -3042,7 +3092,7 @@ function renderBudgetsView() {
         <button type="button" class="w-full pt-1 flex items-center justify-between text-body-sm text-secondary font-semibold" data-action="toggle-acc" data-macro="${m}" aria-expanded="${isOpen}">
           <span class="flex items-center gap-1">
             <span class="material-symbols-outlined text-[18px]">account_tree</span>
-            ${Object.keys(conf.subcategorias).length} subcategorías · límite por concepto
+            Límites por concepto
           </span>
           <span class="material-symbols-outlined text-[20px] transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}">expand_more</span>
         </button>
@@ -3542,37 +3592,61 @@ function computeAlerts() {
     }
   });
 
-  const pending = state.pendingCount();
+  // Solo lo que pide acción sobre tu dinero o tus registros; lo técnico va en Ajustes (technicalNotices)
   const rejected = state.getPending().filter(p => p.item.syncError);
   if (rejected.length > 0 && state.data.googleScriptUrl) {
     const first = rejected[0].item;
     alerts.push({ level: 'error', icon: 'sync_problem', title: `Google Sheets rechazó ${rejected.length} registro(s)`, text: `${shortConcept(first.concepto)} (${formatDisplayDate(first.fecha)}): ${first.syncError} Edítalo para corregirlo.` });
   }
-  if (pending - rejected.length > 0 && state.data.googleScriptUrl) {
-    alerts.push({ level: 'info', icon: 'cloud_off', title: 'Cambios sin sincronizar', text: `${pending - rejected.length} cambio(s) aún no llegan a Google Sheets. Se reintentará al recuperar la conexión.` });
-  }
-  if (state.isFullSync() && (state.data.sheetsVersion === 8 || state.data.sheetsVersion === 9)) {
-    alerts.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v10)', text: state.data.sheetsVersion === 8
-      ? 'Con la nueva versión de apps-script/Code.gs, los límites por concepto se guardan en la pestaña Presupuestos de la hoja (hoy solo están en este celular) y puedes crear, renombrar y eliminar macro-categorías, subcategorías y conceptos desde la app.'
-      : 'Con la nueva versión de apps-script/Code.gs puedes crear, renombrar y eliminar macro-categorías, subcategorías y conceptos de gastos desde la app (Presupuesto → Editar catálogo).' });
-  }
-  if (state.isFullSync() && state.data.sheetsVersion > 0 && state.data.sheetsVersion < 8) {
-    alerts.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v10)', text: state.data.sheetsVersion < 6
-      ? 'La nueva versión de apps-script/Code.gs funciona con Tablas de Google Sheets, lee tus categorías de BDGastos/BDIngresos, comparte presupuestos y recurrentes, y guarda tus cuentas, saldos y transferencias en la hoja.'
-      : state.data.sheetsVersion < 7
-        ? 'Con la nueva versión de apps-script/Code.gs, tus presupuestos, recurrentes, cuentas y transferencias se guardan en la hoja y son los mismos en todos tus dispositivos.'
-        : 'Con la nueva versión de apps-script/Code.gs, la cuenta de cada movimiento, los saldos iniciales y las transferencias se guardan en la hoja. Hoy las transferencias y los saldos solo están en este dispositivo.' });
-  }
-  if (state.data.googleScriptUrl && state.data.sheetsProtocol === 1) {
-    alerts.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script', text: 'Con el script antiguo, editar o borrar no llega a Google Sheets. Reemplázalo por apps-script/Code.gs para sincronizar en ambos sentidos.' });
-  }
-
   const ingresos = state.getIngresosMes(key);
   const gastos = state.getGastosMes(key);
   if (ingresos > 0 && gastos > ingresos) {
     alerts.push({ level: 'warning', icon: 'account_balance_wallet', title: 'Gastas más de lo que ingresa', text: `Este mes los gastos superan a los ingresos por ${state.formatMoney(gastos - ingresos)}.` });
   }
   return alerts;
+}
+
+// Avisos de sincronización y del Apps Script: se muestran en Ajustes, no en la campana
+function technicalNotices() {
+  const notices = [];
+  const pending = state.pendingCount();
+  const rejected = state.getPending().filter(p => p.item.syncError);
+  if (pending - rejected.length > 0 && state.data.googleScriptUrl) {
+    notices.push({ level: 'info', icon: 'cloud_off', title: 'Cambios sin sincronizar', text: `${pending - rejected.length} cambio(s) se enviarán a Google Sheets al recuperar la conexión.` });
+  }
+  if (state.isFullSync() && (state.data.sheetsVersion === 8 || state.data.sheetsVersion === 9)) {
+    notices.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v10)', text: state.data.sheetsVersion === 8
+      ? 'Publica la nueva versión de apps-script/Code.gs para guardar en la hoja los límites por concepto y editar las categorías desde la app.'
+      : 'Publica la nueva versión de apps-script/Code.gs para renombrar y eliminar categorías y conceptos desde la app.' });
+  }
+  if (state.isFullSync() && state.data.sheetsVersion > 0 && state.data.sheetsVersion < 8) {
+    notices.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script (v10)', text: state.data.sheetsVersion < 6
+      ? 'La nueva versión de apps-script/Code.gs funciona con Tablas de Google Sheets, lee tus categorías de BDGastos/BDIngresos, comparte presupuestos y recurrentes, y guarda tus cuentas, saldos y transferencias en la hoja.'
+      : state.data.sheetsVersion < 7
+        ? 'Con la nueva versión de apps-script/Code.gs, tus presupuestos, recurrentes, cuentas y transferencias se guardan en la hoja y son los mismos en todos tus dispositivos.'
+        : 'Con la nueva versión de apps-script/Code.gs, la cuenta de cada movimiento, los saldos iniciales y las transferencias se guardan en la hoja. Hoy las transferencias y los saldos solo están en este dispositivo.' });
+  }
+  if (state.data.googleScriptUrl && state.data.sheetsProtocol === 1) {
+    notices.push({ level: 'info', icon: 'system_update', title: 'Actualiza tu Apps Script', text: 'Con el script antiguo, editar o borrar no llega a Google Sheets. Reemplázalo por apps-script/Code.gs para sincronizar en ambos sentidos.' });
+  }
+
+  return notices;
+}
+
+function renderSettingsNotices() {
+  const notices = technicalNotices();
+  document.getElementById('settingsDot')?.classList.toggle('hidden', notices.length === 0);
+  const box = document.getElementById('settingsNotices');
+  if (!box) return;
+  box.classList.toggle('hidden', notices.length === 0);
+  box.innerHTML = notices.map(n => `
+    <div class="p-2.5 rounded-xl bg-surface-container flex items-start gap-2">
+      <span class="material-symbols-outlined text-secondary text-[18px] mt-0.5">${n.icon}</span>
+      <div>
+        <p class="text-body-sm font-semibold text-on-surface">${escapeHtml(n.title)}</p>
+        <p class="text-[12px] text-on-surface-variant">${escapeHtml(n.text)}</p>
+      </div>
+    </div>`).join('');
 }
 
 function renderNotifications() {
