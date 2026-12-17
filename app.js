@@ -1514,6 +1514,7 @@ const ui = {
   statsPeriod: 'mes',
   statsWeek: 0,        // semanas hacia atrás en Estadísticas → Semana
   statsDonutMacro: '', // macro-categoría abierta en el donut ('' = todas)
+  statsDonutSub: '',   // subcategoría abierta dentro de esa macro ('' = ninguna)
   openAcc: new Set(),
   categorySearch: '',
   converterOpen: false,
@@ -1736,6 +1737,7 @@ function initActions() {
       case 'stats-shift': shiftStatsPeriod(Number(d.dir)); break;
       case 'stats-donut':
         ui.statsDonutMacro = d.macro || '';
+        ui.statsDonutSub = d.sub || '';
         renderStatisticsView();
         break;
       case 'toggle-acc':
@@ -3312,31 +3314,48 @@ function shiftStatsPeriod(dir) {
   }
 }
 
-// Donut del periodo: por macro-categoría, o por subcategoría de la que se toque
+// Donut del periodo en tres niveles: macro-categorías → subcategorías de la que se toque →
+// conceptos de la subcategoría que se toque
+const SIN_SUB = 'Sin subcategoría';
 function renderDonut(gastos, totalGastos, macroTotals) {
   const svg = document.getElementById('donutSvgContainer');
   const legend = document.getElementById('donutLegendContainer');
-  const open = ui.statsDonutMacro;
-  const inMacro = open ? gastos.filter(g => g.macroCategoria === open) : [];
-  if (open && inMacro.length === 0) ui.statsDonutMacro = '';
-  const drill = !!ui.statsDonutMacro;
+  const subOf = g => g.subcategoria || SIN_SUB;
+  // Si lo abierto ya no tiene gastos en el periodo, se vuelve al nivel de arriba
+  let inMacro = ui.statsDonutMacro ? gastos.filter(g => g.macroCategoria === ui.statsDonutMacro) : [];
+  if (inMacro.length === 0) ui.statsDonutMacro = '';
+  let inSub = ui.statsDonutMacro && ui.statsDonutSub ? inMacro.filter(g => subOf(g) === ui.statsDonutSub) : [];
+  if (inSub.length === 0) ui.statsDonutSub = '';
+  const level = !ui.statsDonutMacro ? 0 : !ui.statsDonutSub ? 1 : 2;
 
-  let parts;
-  if (drill) {
-    const bySub = {};
-    inMacro.forEach(g => { const k = g.subcategoria || 'Sin subcategoría'; bySub[k] = (bySub[k] || 0) + itemCOP(g); });
-    parts = Object.keys(bySub).sort((a, b) => bySub[b] - bySub[a])
-      .map((k, i) => ({ name: k, amt: bySub[k], color: CONCEPT_COLORS[i % CONCEPT_COLORS.length] }));
-  } else {
-    parts = macroList().filter(m => (macroTotals[m] || 0) > 0).sort((a, b) => macroTotals[b] - macroTotals[a])
-      .map(m => ({ name: m, amt: macroTotals[m], color: macroConf(m).color }));
-  }
-  const total = drill ? parts.reduce((a, x) => a + x.amt, 0) : totalGastos;
+  const groupBy = (items, keyOf) => {
+    const sums = {};
+    items.forEach(g => { const k = keyOf(g); sums[k] = (sums[k] || 0) + itemCOP(g); });
+    return Object.keys(sums).sort((a, b) => sums[b] - sums[a])
+      .map((k, i) => ({ name: k, amt: sums[k], color: CONCEPT_COLORS[i % CONCEPT_COLORS.length] }));
+  };
+  const parts = level === 0
+    ? macroList().filter(m => (macroTotals[m] || 0) > 0).sort((a, b) => macroTotals[b] - macroTotals[a])
+      .map(m => ({ name: m, amt: macroTotals[m], color: macroConf(m).color }))
+    : level === 1 ? groupBy(inMacro, subOf) : groupBy(inSub, conceptOf);
+  const total = level === 0 ? totalGastos : parts.reduce((a, x) => a + x.amt, 0);
   const base = total || 1;
+  const drill = level === 2; // en conceptos ya no se abre nada más
 
-  setText('donutTitle', drill ? ui.statsDonutMacro : 'En qué se va el dinero');
-  document.getElementById('donutBack')?.classList.toggle('hidden', !drill);
-  document.getElementById('donutHint')?.classList.toggle('hidden', drill || parts.length === 0);
+  setText('donutTitle', level === 0 ? 'En qué se va el dinero' : level === 1 ? ui.statsDonutMacro : ui.statsDonutSub);
+  const back = document.getElementById('donutBack');
+  if (back) {
+    back.classList.toggle('hidden', level === 0);
+    // Desde conceptos se vuelve a las subcategorías de la macro; desde subcategorías, a todas
+    back.dataset.macro = level === 2 ? ui.statsDonutMacro : '';
+    back.dataset.sub = '';
+    back.innerHTML = `<span class="material-symbols-outlined text-[18px]">arrow_back</span>${escapeHtml(level === 2 ? ui.statsDonutMacro : 'Todas')}`;
+  }
+  const hint = document.getElementById('donutHint');
+  if (hint) {
+    hint.textContent = level === 0 ? 'Toca una categoría para ver sus subcategorías.' : 'Toca una subcategoría para ver sus conceptos.';
+    hint.classList.toggle('hidden', level === 2 || parts.length === 0);
+  }
   setText('donutCenterTotal', state.formatMoney(total));
 
   if (svg) {
@@ -3354,10 +3373,11 @@ function renderDonut(gastos, totalGastos, macroTotals) {
     legend.innerHTML = parts.length === 0
       ? `<p class="text-body-sm text-on-surface-variant text-center py-2">No hay gastos en este periodo.</p>`
       : parts.map(x => {
+        const name = level === 2 ? shortConcept(x.name) : x.name;
         const inner = `
             <div class="flex items-center gap-space-sm min-w-0">
               <div class="w-3.5 h-3.5 rounded-full shrink-0" style="background-color: ${x.color}"></div>
-              <span class="font-body-md text-on-surface font-medium truncate">${escapeHtml(x.name)}</span>
+              <span class="font-body-md text-on-surface font-medium ${level === 2 ? 'break-words' : 'truncate'}" title="${escapeHtml(x.name)}">${escapeHtml(name)}</span>
             </div>
             <div class="flex items-center gap-3 shrink-0">
               <span class="text-label-md text-on-surface-variant">${Math.round((x.amt / base) * 100)}%</span>
@@ -3366,7 +3386,7 @@ function renderDonut(gastos, totalGastos, macroTotals) {
             </div>`;
         return drill
           ? `<div class="flex items-center justify-between gap-2 p-2 rounded-lg">${inner}</div>`
-          : `<button type="button" data-action="stats-donut" data-macro="${escapeHtml(x.name)}" class="w-full text-left flex items-center justify-between gap-2 p-2 rounded-lg hover:bg-surface-container-low transition-colors">${inner}</button>`;
+          : `<button type="button" data-action="stats-donut" data-macro="${escapeHtml(level === 0 ? x.name : ui.statsDonutMacro)}" data-sub="${level === 1 ? escapeHtml(x.name) : ''}" class="w-full text-left flex items-center justify-between gap-2 p-2 rounded-lg hover:bg-surface-container-low transition-colors">${inner}</button>`;
       }).join('');
   }
 }
