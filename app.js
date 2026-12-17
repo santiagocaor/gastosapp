@@ -3471,7 +3471,8 @@ function lineChartHtml(keys, series, aria) {
 }
 
 // Evolución por concepto: se elige la macro-categoría y qué conceptos dibujar
-const conceptTrend = { macro: '', picked: null, forMacro: null, touched: false }; // macro '' = todas las categorías
+// Evolución en tres niveles: todas las macro-categorías → subcategorías de una macro → conceptos de una subcategoría
+const conceptTrend = { macro: '', sub: '', picked: null, forKey: null, touched: false }; // '' = todas
 const CONCEPT_COLORS = ['#00342b', '#e07b00', '#2563eb', '#b91c1c', '#7c3aed', '#0f766e', '#c026d3', '#65a30d', '#0891b2', '#a16207'];
 const conceptOf = g => g.concepto || g.subcategoria || 'Sin concepto';
 
@@ -3500,10 +3501,13 @@ function renderConceptTrend() {
     chart.innerHTML = `<p class="text-body-sm text-on-surface-variant text-center py-4">Aún no hay gastos registrados.</p>`;
     return;
   }
+  const subSelect = document.getElementById('statConceptSub');
+  const subBox = document.getElementById('statSubBox');
   if (conceptTrend.macro && !macros.includes(conceptTrend.macro)) conceptTrend.macro = '';
   select.innerHTML = `<option value=""${conceptTrend.macro ? '' : ' selected'}>Todas las categorías</option>` +
-    macros.map(m => `<option value="${escapeHtml(m)}"${m === conceptTrend.macro ? ' selected' : ''}>${escapeHtml(m)} por concepto</option>`).join('');
+    macros.map(m => `<option value="${escapeHtml(m)}"${m === conceptTrend.macro ? ' selected' : ''}>${escapeHtml(m)}</option>`).join('');
   picker?.classList.toggle('hidden', !conceptTrend.macro);
+  subBox?.classList.toggle('hidden', !conceptTrend.macro);
 
   // Todas: una línea por macro-categoría con su gasto de cada mes
   if (!conceptTrend.macro) {
@@ -3516,15 +3520,33 @@ function renderConceptTrend() {
     return;
   }
 
-  // Conceptos de esa categoría, de mayor a menor gasto
+  // Subcategorías de esa macro, de mayor a menor gasto
+  const subOf = g => g.subcategoria || SIN_SUB;
+  const byKey = (items, keyOf) => {
+    const sums = {};
+    items.forEach(g => { const k = keyOf(g); sums[k] = (sums[k] || 0) + itemCOP(g); });
+    return Object.keys(sums).sort((a, b) => sums[b] - sums[a]);
+  };
   const inMacro = gastos.filter(g => g.macroCategoria === conceptTrend.macro);
-  const conceptSum = {};
-  inMacro.forEach(g => { const c = conceptOf(g); conceptSum[c] = (conceptSum[c] || 0) + itemCOP(g); });
-  const concepts = Object.keys(conceptSum).sort((a, b) => conceptSum[b] - conceptSum[a]);
-  // Al cambiar de categoría (o si lo elegido ya no existe) se vuelven a marcar los 3 que más gasto tienen
-  if (conceptTrend.forMacro !== conceptTrend.macro || !conceptTrend.picked) {
+  const subs = byKey(inMacro, subOf);
+  if (conceptTrend.sub && !subs.includes(conceptTrend.sub)) conceptTrend.sub = '';
+  if (subSelect) {
+    subSelect.innerHTML = `<option value=""${conceptTrend.sub ? '' : ' selected'}>Todas (por subcategoría)</option>` +
+      subs.map(x => `<option value="${escapeHtml(x)}"${x === conceptTrend.sub ? ' selected' : ''}>${escapeHtml(x)}</option>`).join('');
+  }
+
+  // Líneas: subcategorías de la macro o, con una subcategoría elegida, sus conceptos
+  const bySub = !conceptTrend.sub;
+  const scope = bySub ? inMacro : inMacro.filter(g => subOf(g) === conceptTrend.sub);
+  const keyOf = bySub ? subOf : conceptOf;
+  const concepts = byKey(scope, keyOf);
+  const noun = bySub ? 'subcategorías' : 'conceptos';
+  setText('statPickerLabel', bySub ? 'Subcategorías' : 'Conceptos');
+  // Al cambiar de categoría o subcategoría se vuelven a marcar los 3 que más gasto tienen
+  const forKey = conceptTrend.macro + '|' + conceptTrend.sub;
+  if (conceptTrend.forKey !== forKey || !conceptTrend.picked) {
     conceptTrend.picked = new Set(concepts.slice(0, 3));
-    conceptTrend.forMacro = conceptTrend.macro;
+    conceptTrend.forKey = forKey;
   }
   conceptTrend.picked = new Set([...conceptTrend.picked].filter(c => concepts.includes(c)));
   // Si los datos cambiaron y ya no queda nada marcado (sin que el usuario lo haya vaciado), se vuelven a marcar los 3 principales
@@ -3532,7 +3554,7 @@ function renderConceptTrend() {
   const colorOf = c => CONCEPT_COLORS[concepts.indexOf(c) % CONCEPT_COLORS.length];
 
   // Lista desplegable con casillas; solo se reconstruye si cambió la categoría o sus conceptos (así no pierde el scroll ni se cierra)
-  const listKey = conceptTrend.macro + '|' + concepts.join('|');
+  const listKey = forKey + '|' + concepts.join('|');
   if (chips.dataset.key !== listKey) {
     chips.dataset.key = listKey;
     chips.innerHTML = concepts.map(c => `
@@ -3544,24 +3566,30 @@ function renderConceptTrend() {
   }
   chips.querySelectorAll('input[data-concept]').forEach(i => { i.checked = conceptTrend.picked.has(i.dataset.concept); });
   const nPicked = conceptTrend.picked.size;
-  setText('statConceptSummary', nPicked === 0 ? 'Elige conceptos' : nPicked === concepts.length ? `Todos (${nPicked})` : nPicked === 1 ? [...conceptTrend.picked][0] : `${nPicked} de ${concepts.length} conceptos`);
+  setText('statConceptSummary', nPicked === 0 ? `Elige ${noun}` : nPicked === concepts.length ? `${bySub ? 'Todas' : 'Todos'} (${nPicked})` : nPicked === 1 ? [...conceptTrend.picked][0] : `${nPicked} de ${concepts.length} ${noun}`);
   const allBtn = document.getElementById('statConceptAll');
-  if (allBtn) allBtn.textContent = nPicked === concepts.length ? 'Ninguno' : 'Todos';
+  if (allBtn) allBtn.textContent = nPicked === concepts.length ? (bySub ? 'Ninguna' : 'Ninguno') : (bySub ? 'Todas' : 'Todos');
 
-  setText('statSpendAvg', `Prom. ${state.formatMoney(sumValor(inMacro) / keys.length, { compact: true })}/mes`);
+  setText('statSpendAvg', `Prom. ${state.formatMoney(sumValor(scope) / keys.length, { compact: true })}/mes`);
   const series = concepts.filter(c => conceptTrend.picked.has(c)).map(c => ({
-    m: c,
+    m: bySub ? c : shortConcept(c),
     color: colorOf(c),
-    vals: keys.map(k => sumValor(inMacro.filter(g => conceptOf(g) === c && g.fecha && g.fecha.slice(0, 7) === k)))
+    vals: keys.map(k => sumValor(scope.filter(g => keyOf(g) === c && g.fecha && g.fecha.slice(0, 7) === k)))
   }));
   chart.innerHTML = series.length
-    ? lineChartHtml(keys, series, `Evolución de ${conceptTrend.macro} por concepto`)
-    : `<p class="text-body-sm text-on-surface-variant text-center py-4">Elige al menos un concepto.</p>`;
+    ? lineChartHtml(keys, series, `Evolución de ${bySub ? conceptTrend.macro + ' por subcategoría' : conceptTrend.sub + ' por concepto'}`)
+    : `<p class="text-body-sm text-on-surface-variant text-center py-4">Elige al menos una opción.</p>`;
 }
 
 function initConceptTrend() {
   document.getElementById('statConceptMacro')?.addEventListener('change', e => {
     conceptTrend.macro = e.target.value;
+    conceptTrend.sub = '';
+    conceptTrend.touched = false;
+    renderConceptTrend();
+  });
+  document.getElementById('statConceptSub')?.addEventListener('change', e => {
+    conceptTrend.sub = e.target.value;
     conceptTrend.touched = false;
     renderConceptTrend();
   });
