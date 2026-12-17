@@ -153,12 +153,6 @@
         </div>
 
         <div class="flex items-center gap-space-xs shrink-0">
-          <!-- Moneda en que se muestran los montos -->
-          <button data-action="toggle-display-currency" aria-label="Cambiar moneda de los montos" title="Ver montos en CAD o COP" class="h-8 px-2.5 rounded-full flex items-center gap-1 bg-surface-container-low text-on-surface hover:bg-surface-container text-label-md font-bold transition-colors" type="button">
-            <span class="material-symbols-outlined text-[16px] text-secondary">currency_exchange</span>
-            <span id="displayCurrencyLabel">CAD</span>
-          </button>
-
           <!-- Notificaciones -->
           <button aria-label="Notificaciones" data-action="open-modal" data-modal="notificationsModal" class="relative w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors" type="button">
             <span class="material-symbols-outlined text-[22px]">notifications</span>
@@ -887,7 +881,7 @@
             <span class="material-symbols-outlined text-[18px]">close</span>
           </button>
         </div>
-        <p class="text-[11px] text-outline -mt-2">Abre una categoría para poner límite a sus conceptos. <span id="budgetCurrencyNote"></span></p>
+        <p class="text-[11px] text-outline -mt-2">Abre una categoría para poner límite a sus conceptos. Montos en CAD.</p>
 
         <div id="budgetList" class="space-y-space-sm pb-6"></div>
       </section>

@@ -36,8 +36,9 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - Con el script v7 los recurrentes se guardan en la pestaña **Recurrentes** de la hoja: son los mismos en todos tus dispositivos.
 - 💵 **Dos monedas**
   - Los movimientos en CAD guardan el **monto original y la tasa del día**; `Valor` queda en COP para los totales y la hoja.
-  - El botón **CAD/COP** de la cabecera cambia la moneda en que se ven todos los montos. En CAD, lo registrado en CAD se suma exacto; lo registrado en COP se convierte con la tasa de hoy.
-  - Los presupuestos quedan fijos en la moneda en que los edites.
+  - **Toda la app se muestra en CAD.** Lo registrado en CAD se suma exacto; lo registrado en COP se convierte con la tasa de hoy (y bajo el monto se ve el valor original en COP).
+  - COP queda como opción al registrar un movimiento y en el conversor.
+  - Los presupuestos se guardan en CAD (los que estaban en COP se convierten una vez con la tasa del día).
 - 📈 **Estadísticas**
   - Periodos: últimos 7 días, mes, año y todo el historial.
   - Ingresos, ahorro neto y ritmo de gasto diario del periodo.

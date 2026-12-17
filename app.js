@@ -205,8 +205,17 @@ function cadRate() {
   return CONVERTER_STATE.rateCadToCop > 0 ? CONVERTER_STATE.rateCadToCop : 1;
 }
 
+// Toda la app se muestra en CAD. COP queda como opción al registrar y en el conversor.
 function displayCurrency() {
-  return state.data.displayCurrency === 'COP' ? 'COP' : 'CAD';
+  return 'CAD';
+}
+
+// Los límites guardados en COP (versiones anteriores) pasan a CAD una sola vez, con una tasa
+// real del día, para que no cambien cada día con la tasa
+function ensureCadBudgets() {
+  if (state.data.presupuestoMoneda === 'CAD' || !CONVERTER_STATE.lastUpdated) return;
+  state.ensureBudgetCurrency('CAD');
+  state.markBudgetsDirty();
 }
 
 // Valor del movimiento expresado en COP para sumar. Si se muestran totales en CAD, los
@@ -525,7 +534,7 @@ class AppState {
     if (![0, 1, 2].includes(d.sheetsProtocol)) d.sheetsProtocol = 0;
     if (!Array.isArray(d.pendingDeletes)) d.pendingDeletes = [];
     if (typeof d.lastPull !== 'number') d.lastPull = 0;
-    if (!['COP', 'CAD'].includes(d.displayCurrency)) d.displayCurrency = 'CAD';
+    d.displayCurrency = 'CAD';
     if (!['COP', 'CAD'].includes(d.registroMoneda)) d.registroMoneda = 'CAD';
     if (!['COP', 'CAD'].includes(d.presupuestoMoneda)) d.presupuestoMoneda = 'COP';
     if (typeof d.sheetsVersion !== 'number') d.sheetsVersion = 0;
@@ -1389,6 +1398,7 @@ class AppState {
 
         this.data.lastPull = Date.now();
         this.save();
+        ensureCadBudgets(); // si la hoja tenía los límites en COP, quedan en CAD (y se envían)
         if (configChanged) processRecurring();
         renderAll();
 
@@ -1703,12 +1713,6 @@ function initActions() {
       case 'open-transfer': openTransferModal(d.account); break;
       case 'save-transfer': saveTransfer(); break;
       case 'delete-transfer': deleteItem('transferencia', d.id); break;
-      case 'toggle-display-currency':
-        state.data.displayCurrency = displayCurrency() === 'CAD' ? 'COP' : 'CAD';
-        state.save();
-        renderAll();
-        showToast(`Mostrando montos en ${displayCurrency()}`, 'info');
-        break;
       case 'open-recurring':
         closeModal('sheetsConfigModal');
         renderRecurringModal();
@@ -1848,7 +1852,6 @@ function renderAll() {
   renderRecurringCard();
   if (document.getElementById('recurringModal')?.classList.contains('open')) renderRecurringModal();
   if (document.getElementById('catalogModal')?.classList.contains('open')) renderCatalogModal();
-  renderCurrencyLabels();
   renderConverterToggle();
 }
 
@@ -1859,13 +1862,6 @@ function renderConverterToggle() {
   document.getElementById('taxBody')?.classList.toggle('hidden', !ui.taxOpen);
   document.getElementById('taxChevron')?.classList.toggle('rotate-180', ui.taxOpen);
   document.getElementById('taxToggleBtn')?.setAttribute('aria-expanded', ui.taxOpen);
-}
-
-function renderCurrencyLabels() {
-  const cur = displayCurrency();
-  setText('displayCurrencyLabel', cur);
-  setText('statCurrencyLabel', cur);
-  setText('budgetCurrencyNote', `Montos en ${cur}.`);
 }
 
 function setText(id, text) {
@@ -3121,6 +3117,7 @@ function resetBudgets() {
   state.data.presupuestos = { ...PRESUPUESTOS_DEFAULT };
   state.data.presupuestosConcepto = {};
   state.data.presupuestoMoneda = 'COP';
+  state.ensureBudgetCurrency('CAD'); // los sugeridos están en COP: se pasan a CAD con la tasa de hoy
   state.markBudgetsDirty();
   renderAll();
   showToast('Presupuestos restablecidos');
@@ -4563,6 +4560,7 @@ async function fetchLiveExchangeRate(isManualRefresh = false) {
         }));
         updateConverterUI();
         calculateConversion();
+        ensureCadBudgets();
         renderAll(); // los montos en CAD dependen de la tasa
         if (isManualRefresh) {
           showToast(`Cotización actualizada: 1 CAD = $${Math.round(rate).toLocaleString('es-CO')} COP`);
