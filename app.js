@@ -1800,6 +1800,12 @@ function initActions() {
         renderFormSelectors();
         setTimeout(() => document.getElementById('regConceptoSelect')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
         break;
+      case 'quick-fill': applyQuickCombo(ui.quickCombos?.[Number(d.i)]); break;
+      case 'select-cuenta':
+        form.cuenta = d.cuenta;
+        renderFormAccount();
+        renderFormQuick();
+        break;
       case 'select-tipo':
         form.tipoIngreso = d.tipo;
         form.conceptoIngreso = '';
@@ -4540,14 +4546,13 @@ function updateRecurringAmount(tplId, value) {
 // (Gasto: Macro -> Sub -> Concepto | Ingreso: Tipo -> Concepto)
 // ========================================================
 function initForm() {
-  document.getElementById('regConceptoSelect')?.addEventListener('change', e => { form.concepto = e.target.value; });
-  document.getElementById('regConceptoIngresoSelect')?.addEventListener('change', e => { form.conceptoIngreso = e.target.value; });
+  document.getElementById('regConceptoSelect')?.addEventListener('change', e => { form.concepto = e.target.value; renderFormBudget(); renderFormQuick(); });
+  document.getElementById('regConceptoIngresoSelect')?.addEventListener('change', e => { form.conceptoIngreso = e.target.value; renderFormQuick(); });
   document.getElementById('saveExpenseBtn')?.addEventListener('click', saveForm);
   document.getElementById('expenseAmountInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') saveForm(); });
   document.getElementById('expenseAmountInput')?.addEventListener('input', renderFormCurrency);
-  document.getElementById('regDateInput')?.addEventListener('change', renderFormRecurrence);
+  document.getElementById('regDateInput')?.addEventListener('change', () => { renderFormRecurrence(); renderFormBudget(); });
   document.getElementById('regRecurrente')?.addEventListener('change', renderFormRecurrence);
-  document.getElementById('regCuentaSelect')?.addEventListener('change', e => { form.cuenta = e.target.value; renderFormAccount(); });
   resetForm();
 }
 
@@ -4590,23 +4595,174 @@ function setFormMedio(medio) {
   renderFormMedio();
 }
 
-// Selector de cuenta (gastos e ingresos), agrupado por titular
+// Cuenta (gastos e ingresos): botones con el color del banco, agrupados por titular
 function renderFormAccount() {
-  const sel = document.getElementById('regCuentaSelect');
-  if (!sel) return;
+  const box = document.getElementById('regCuentaList');
+  if (!box) return;
   const accounts = state.accounts();
   // Un registro antiguo con una cuenta que ya no está activa la sigue mostrando
   if (form.cuenta && !accounts.some(a => a.nombre === form.cuenta) && state.account(form.cuenta)) accounts.push(state.account(form.cuenta));
   const groups = {};
   accounts.forEach(a => { (groups[a.titular || 'Compartidas'] = groups[a.titular || 'Compartidas'] || []).push(a); });
-  sel.innerHTML = `<option value="">Elige la cuenta…</option>` + Object.entries(groups).map(([owner, list]) =>
-    `<optgroup label="${escapeHtml(owner)}">${list.map(a => `<option value="${escapeHtml(a.nombre)}">${escapeHtml(a.nombre)}</option>`).join('')}</optgroup>`).join('');
-  sel.value = form.cuenta || '';
+  const chip = (a, list) => {
+    const bank = bankOf(a.nombre);
+    const credit = (a.tipo || accountTypeFromName(a.nombre)) === 'credito';
+    // Con la sigla del banco basta «Débito»/«Crédito»; si se repite en el grupo, el nombre corto
+    const typeWord = credit ? 'Crédito' : 'Débito';
+    const clash = list.filter(b => bankOf(b.nombre) === bank && ((b.tipo || accountTypeFromName(b.nombre)) === 'credito') === credit).length > 1;
+    const label = bank && !clash ? typeWord : accountShortName(a.nombre);
+    const sel = a.nombre === form.cuenta;
+    const tag = bank ? `<span class="inline-flex items-center px-1 rounded text-[11px] font-bold leading-[16px] shrink-0" style="background:${bank.bg};color:${bank.fg}">${escapeHtml(bank.sigla)}</span>` : '';
+    return `<button type="button" data-action="select-cuenta" data-cuenta="${escapeHtml(a.nombre)}" aria-pressed="${sel}" title="${escapeHtml(a.nombre)}" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-label-md transition-all ${sel ? 'bg-secondary/15 ring-2 ring-secondary font-bold text-primary' : 'bg-surface-container text-on-surface'}">${tag}${credit ? '<span class="material-symbols-outlined text-[14px] text-outline">credit_card</span>' : ''}<span class="truncate">${escapeHtml(label)}</span></button>`;
+  };
+  const entries = Object.entries(groups);
+  box.innerHTML = entries.length ? entries.map(([owner, list]) => `
+    <div class="space-y-1">
+      ${entries.length > 1 ? `<p class="text-[11px] font-semibold text-on-surface-variant">${escapeHtml(owner)}</p>` : ''}
+      <div class="flex flex-wrap gap-1.5">${list.map(a => chip(a, list)).join('')}</div>
+    </div>`).join('')
+    : `<p class="text-body-sm text-on-surface-variant">No hay cuentas. Agrégalas en la pestaña Cuentas.</p>`;
   const acc = state.account(form.cuenta);
   setText('regCuentaHint', !acc ? 'Elige de qué cuenta sale el gasto o a cuál entra el ingreso.'
     : acc.tipo === 'credito'
       ? (form.type === 'gasto' ? 'Suma a la deuda de la tarjeta. Para pagarla usa Transferir en Cuentas (no lo registres como gasto).' : 'Un ingreso a una tarjeta de crédito reduce su deuda (p. ej. un reembolso).')
       : `Saldo actual: ${formatCurrency(state.accountBalance(acc.nombre), 'CAD')}`);
+}
+
+// Frecuentes: las combinaciones concepto + cuenta más usadas en los últimos 4 meses (pesan más
+// las recientes). Un toque llena categoría, concepto y cuenta; solo falta el monto.
+function quickCombos(type) {
+  const today = localISODate();
+  const cutoff = addDays(today, -120);
+  const cats = getCategorias();
+  const ing = ingresoCatalog();
+  const map = new Map();
+  state.list(type).forEach(m => {
+    if (!isIsoDate(m.fecha) || m.fecha < cutoff || m.recurrenteId) return; // los recurrentes ya se proponen solos
+    if (type === 'gasto' ? !(cats[m.macroCategoria]?.subcategorias[m.subcategoria] || []).includes(m.concepto)
+      : !(ing[m.tipoIngreso]?.conceptos || []).includes(m.concepto)) return;
+    const acc = state.account(m.cuenta);
+    const cuenta = acc && acc.activa !== false ? acc.nombre : '';
+    const c = type === 'gasto'
+      ? { macro: m.macroCategoria, sub: m.subcategoria, concepto: m.concepto, cuenta }
+      : { tipo: m.tipoIngreso, concepto: m.concepto, cuenta };
+    const key = JSON.stringify(Object.values(c));
+    const age = Math.max(0, (parseISODate(today) - parseISODate(m.fecha)) / 864e5);
+    const prev = map.get(key) || { ...c, n: 0, score: 0 };
+    prev.n++;
+    prev.score += 1 / (1 + age / 30);
+    map.set(key, prev);
+  });
+  return [...map.values()].filter(c => c.n >= 2).sort((a, b) => b.score - a.score).slice(0, 6);
+}
+
+function renderFormQuick() {
+  const box = document.getElementById('regQuickBox');
+  const list = document.getElementById('regQuickList');
+  if (!box || !list) return;
+  const combos = form.editing || form.fromTemplate ? [] : quickCombos(form.type);
+  ui.quickCombos = combos;
+  box.classList.toggle('hidden', !combos.length);
+  if (!combos.length) { list.innerHTML = ''; return; }
+  const isGasto = form.type === 'gasto';
+  const curConcept = isGasto ? (document.getElementById('regConceptoSelect')?.value || form.concepto) : (document.getElementById('regConceptoIngresoSelect')?.value || form.conceptoIngreso);
+  list.innerHTML = combos.map((c, i) => {
+    const active = (isGasto ? c.macro === form.macro && c.sub === form.sub : c.tipo === form.tipoIngreso) && c.concepto === curConcept && (!c.cuenta || c.cuenta === form.cuenta);
+    const icon = movementIcon(isGasto ? { type: 'gasto', concepto: c.concepto, subcategoria: c.sub, macroCategoria: c.macro } : { type: 'ingreso', tipoIngreso: c.tipo });
+    const color = isGasto ? macroConf(c.macro).color : '#006c49';
+    const bank = c.cuenta ? bankOf(c.cuenta) : null;
+    const owner = c.cuenta ? (state.account(c.cuenta)?.titular || '') : '';
+    const tag = bank ? `<span class="inline-flex items-center px-1 rounded text-[10px] font-bold leading-[15px]" style="background:${bank.bg};color:${bank.fg}">${escapeHtml(bank.sigla)}</span>` : '';
+    return `<button type="button" data-action="quick-fill" data-i="${i}" aria-pressed="${active}" title="${escapeHtml(shortConcept(c.concepto))}${c.cuenta ? ' · ' + escapeHtml(c.cuenta) : ''}"
+      class="shrink-0 inline-flex items-center gap-1.5 pl-2 pr-2.5 py-1.5 rounded-full border transition-all ${active ? 'bg-secondary/15 border-secondary text-primary' : 'bg-surface-container-lowest border-slate-200 text-on-surface shadow-xs'}">
+      <span class="material-symbols-outlined text-[17px]" style="color:${color}">${icon}</span>
+      <span class="text-label-md font-semibold whitespace-nowrap">${escapeHtml(shortConcept(c.concepto))}</span>
+      ${tag}${owner && !bank ? `<span class="text-[11px] text-on-surface-variant whitespace-nowrap">${escapeHtml(owner)}</span>` : ''}
+    </button>`;
+  }).join('');
+}
+
+function applyQuickCombo(c) {
+  if (!c) return;
+  if (form.type === 'gasto') {
+    form.macro = c.macro;
+    form.sub = c.sub;
+    form.concepto = c.concepto;
+  } else {
+    form.tipoIngreso = c.tipo;
+    form.conceptoIngreso = c.concepto;
+  }
+  if (c.cuenta) form.cuenta = c.cuenta;
+  renderFormSelectors();
+  const amt = document.getElementById('expenseAmountInput');
+  if (amt) {
+    amt.focus({ preventScroll: true });
+    amt.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
+// Presupuesto del concepto elegido en el mes de la fecha del registro, y cómo queda con este gasto
+function renderFormBudget() {
+  const el = document.getElementById('regBudgetHint');
+  if (!el) return;
+  const hide = () => { el.classList.add('hidden'); el.innerHTML = ''; };
+  if (form.type !== 'gasto') return hide();
+  const { macro, sub } = form;
+  const concepto = document.getElementById('regConceptoSelect')?.value || form.concepto;
+  const dv = document.getElementById('regDateInput')?.value;
+  const mk = isIsoDate(dv) ? dv.slice(0, 7) : currentMonthKey();
+  const editId = form.editing && form.editing.type === 'gasto' ? form.editing.id : null;
+  const gastos = state.list('gasto').filter(g => String(g.fecha || '').slice(0, 7) === mk && g.id !== editId);
+  let limit = state.conceptBudgetCOP(macro, sub, concepto);
+  let name, spent;
+  if (limit > 0) {
+    const k = budgetKey(macro, sub, concepto);
+    name = shortConcept(concepto);
+    spent = gastos.filter(g => budgetKey(g.macroCategoria, g.subcategoria, g.concepto) === k).reduce((a, g) => a + itemCOP(g), 0);
+  } else if (!state.conceptBudgetsOf(macro).length && state.budgetCOP(macro) > 0) {
+    // Sin límites por concepto: cuenta el límite general de la macro-categoría
+    limit = state.budgetCOP(macro);
+    name = macro;
+    spent = gastos.filter(g => g.macroCategoria === macro).reduce((a, g) => a + itemCOP(g), 0);
+  } else {
+    const anyBudget = state.conceptBudgetsOf().length || macroList().some(m => state.budgetCOP(m) > 0);
+    if (!anyBudget) return hide();
+    el.innerHTML = `<p class="text-[12px] text-on-surface-variant flex items-center gap-1"><span class="material-symbols-outlined text-[15px]">info</span>Este concepto no tiene límite de presupuesto.</p>`;
+    el.classList.remove('hidden');
+    return;
+  }
+  const raw = parseFloat(document.getElementById('expenseAmountInput')?.value) || 0;
+  const add = raw > 0 ? (form.moneda === 'CAD' ? raw * formRate() : raw) : 0;
+  const after = spent + add;
+  const now = budgetLevel(spent, limit);
+  const lvl = budgetLevel(after, limit);
+  const nowTxt = now === 'over' ? `ya te pasaste ${moneyShort(spent - limit)}`
+    : now === 'full' ? 'ya llegaste al límite'
+    : `quedan ${moneyShort(limit - spent)}`;
+  let withTxt = '';
+  if (add > 0) {
+    withTxt = lvl === 'over'
+      ? `<p class="text-[12px] text-error font-semibold">${now === 'over' ? `Con este gasto el exceso sube a ${moneyShort(after - limit)}` : `Con este gasto te pasarías por ${moneyShort(after - limit)}`}</p>`
+      : lvl === 'full'
+        ? `<p class="text-[12px] text-primary font-semibold">Con este gasto llegas justo al límite ✓</p>`
+        : `<p class="text-[12px] ${lvl === 'near' ? 'text-amber-700 font-semibold' : 'text-on-surface-variant'}">Con este gasto quedarían ${moneyShort(limit - after)}</p>`;
+  }
+  el.innerHTML = `
+    <p class="text-[12px] text-on-surface-variant"><b class="text-on-surface">${escapeHtml(name)}</b> en ${escapeHtml(monthLabel(mk).toLowerCase())}: ${nowTxt} de ${moneyShort(limit)}</p>
+    ${budgetBarHtml(after, limit, lvl, 'h-1.5')}
+    ${withTxt}`;
+  el.classList.remove('hidden');
+}
+
+// Un registro igual (mismo día, concepto y monto) suele ser un duplicado: p. ej. los dos lo anotaron
+function findDuplicate(type, f) {
+  const norm = x => normalizeText(x || '').trim();
+  return state.list(type).find(m => m.fecha === f.fecha
+    && norm(m.concepto) === norm(f.concepto)
+    && (type === 'gasto' ? m.macroCategoria === f.macroCategoria : m.tipoIngreso === f.tipoIngreso)
+    && (m.moneda === 'CAD' && f.moneda === 'CAD'
+      ? Math.abs(Number(m.montoOriginal) - Number(f.montoOriginal)) < 0.005
+      : Math.abs(itemCOP(m) - f.valor) <= Math.max(1, f.valor * 0.01)));
 }
 
 function renderFormMedio() {
@@ -4641,6 +4797,7 @@ function renderFormCurrency() {
   setText('amountEquivalent', val > 0
     ? (cur === 'CAD' ? `≈ ${formatCurrency(val * rate, 'COP')} COP · ${rateTxt}` : `≈ ${formatCurrency(val / rate, 'CAD')} · ${rateTxt}`)
     : rateTxt);
+  renderFormBudget();
 }
 
 // Tasa a usar: la del registro original si se edita uno en CAD, si no la de hoy
@@ -4793,6 +4950,7 @@ function renderFormSyncHints() {
   renderFormCurrency();
   renderFormMedio();
   renderFormRecurrence();
+  renderFormQuick();
 }
 
 function startEdit(type, id) {
@@ -4859,14 +5017,12 @@ async function saveForm() {
     return;
   }
 
-  const acc = state.account(document.getElementById('regCuentaSelect')?.value || form.cuenta);
+  const acc = state.account(form.cuenta);
   if (!acc) {
     showToast('Elige la cuenta del movimiento', 'error');
-    document.getElementById('regCuentaSelect')?.focus();
+    document.getElementById('regCuentaBox')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
-  form.cuenta = acc.nombre;
-  state.data.registroCuenta = acc.nombre; // se recuerda para el próximo registro
 
   const nota = (document.getElementById('expenseNote')?.value || '').trim();
   const dateVal = document.getElementById('regDateInput')?.value;
@@ -4886,6 +5042,14 @@ async function saveForm() {
   const wantsRecurring = document.getElementById('regRecurrente')?.checked;
   const recurringMode = document.getElementById('regRecurrenteModo')?.value === 'auto' ? 'auto' : 'proponer';
   const amountText = formatCurrency(val, form.moneda);
+
+  if (!form.editing && !form.fromTemplate) {
+    const dup = findDuplicate(form.type, fields);
+    const day = fecha === localISODate() ? 'hoy' : fecha === addDays(localISODate(), -1) ? 'ayer' : `el ${dayLabel(fecha)}`;
+    if (dup && !confirm(`Ya hay un ${label.toLowerCase()} de ${amountText} en «${shortConcept(fields.concepto)}» ${day}${dup.cuenta ? ` (${dup.cuenta})` : ''}.\n\n¿Seguro que quieres registrar otro igual?`)) return;
+  }
+  form.cuenta = acc.nombre;
+  state.data.registroCuenta = acc.nombre; // se recuerda para el próximo registro
 
   if (form.fromTemplate) {
     // Registro de un recurrente propuesto (id fijo por mes: no se duplica)

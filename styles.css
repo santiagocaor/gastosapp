@@ -8,8 +8,11 @@
   html, body {
     width: 100%;
     max-width: 100%;
+    /* clip (no hidden) para que position: sticky funcione (botón Guardar de Registrar);
+       los navegadores antiguos se quedan con hidden */
     overflow-x: hidden;
-    overflow-y: auto;
+    overflow-x: clip;
+    overflow-y: visible;
     margin: 0;
     padding: 0;
   }
@@ -112,3 +115,7 @@
 circle {
   transition: stroke-dashoffset 0.8s cubic-bezier(0.16, 1, 0.3, 1), stroke-dasharray 0.8s cubic-bezier(0.16, 1, 0.3, 1);
 }
+
+/* Fila deslizable sin barra visible (Frecuentes en Registrar) */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
