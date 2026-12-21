@@ -15,12 +15,16 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - Recurrentes por confirmar y los últimos 5 movimientos (por día). Al final, en **Herramientas**, el conversor de divisas plegable.
   - **Impuestos Quebec** (en Herramientas, plegable, como el conversor): escribe el precio en CAD y calcula TPS/GST 5 % (federal) + TVQ/QST 9,975 % (provincial) y el total, con un botón para copiarlo.
 - ➕ **Registrar** (desde los botones *Añadir Gasto* y *Añadir Ingreso* de Inicio)
+  - **Frecuentes**: arriba, las combinaciones concepto + cuenta más usadas en los últimos 4 meses (al menos 2 veces; pesan más las recientes, no cuentan los recurrentes). Un toque llena categoría, concepto y cuenta y deja el cursor en el monto.
   - Gastos por macro-categoría → subcategoría → concepto (Necesidades, Deseos, Deudas, Ahorros, Inversiones).
+  - **Presupuesto del concepto** bajo el concepto: lo que queda en el mes de la fecha elegida («Supermercado en diciembre: quedan CA$980 de CA$1,400») y cómo queda con el monto escrito («Con este gasto quedarían…» o, en rojo, «te pasarías por…»). Si el concepto no tiene límite y la macro-categoría usa su límite general, se muestra el de la macro-categoría.
   - Ingresos por tipo → concepto.
   - **Monto en CAD o COP** (CAD por defecto) con la equivalencia en la otra moneda.
-  - **Cuenta** de cada gasto e ingreso (obligatoria): la tarjeta débito o crédito, o Efectivo, agrupadas por titular (se recuerda la última usada). El medio de pago (Débito, Efectivo o Tarjeta de crédito) sale de la cuenta.
+  - **Cuenta** de cada gasto e ingreso (obligatoria): botones con la sigla y el color del banco, agrupados por titular (se recuerda la última usada). El medio de pago (Débito, Efectivo o Tarjeta de crédito) sale de la cuenta.
   - **Fecha editable** (para registrar movimientos de días anteriores) y nota opcional.
   - **Repetir cada mes**: convierte el movimiento en recurrente.
+  - **Aviso de duplicado**: si ya hay un movimiento con el mismo concepto, monto y fecha (p. ej. los dos lo anotaron), pregunta antes de guardar otro igual.
+  - El botón **Guardar** queda siempre visible sobre la barra inferior.
 - 💳 **Cuentas**
   - Las tarjetas de Lina y Santiago (Nu débito y crédito, Royal Bank, Caja Social, Wealthsimple, Scotiabank, Canadian Tire) y Efectivo, con su saldo en CAD, separadas por persona: un bloque para **Lina**, otro para **Santiago** y al final las **compartidas** (Efectivo). Cada bloque muestra su saldo neto (disponible menos deuda) y tiene primero las de débito y después las tarjetas de crédito.
   - Arriba: patrimonio (disponible en débito y efectivo menos la deuda de las tarjetas de crédito).
