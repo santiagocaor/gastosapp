@@ -1562,14 +1562,28 @@ class AppState {
 
 const state = new AppState();
 
-// Estado de la interfaz (no se guarda)
+// Qué macro-categorías y subcategorías quedaron abiertas en Presupuesto
+const BUDGET_OPEN_KEY = 'gastosapp_budget_open';
+function loadBudgetOpen() {
+  try {
+    const v = JSON.parse(localStorage.getItem(BUDGET_OPEN_KEY) || '{}');
+    return { macros: Array.isArray(v.macros) ? v.macros : [], subs: Array.isArray(v.subs) ? v.subs : [] };
+  } catch { return { macros: [], subs: [] }; }
+}
+function saveBudgetOpen() {
+  try { localStorage.setItem(BUDGET_OPEN_KEY, JSON.stringify({ macros: [...ui.openAcc], subs: [...ui.openSubs] })); } catch { /* sin espacio */ }
+}
+const subKey = (macro, sub) => JSON.stringify([String(macro || ''), String(sub || '')]);
+
+// Estado de la interfaz (no se guarda, salvo lo abierto en Presupuesto)
 const ui = {
   viewMonth: currentMonthKey(),
   statsPeriod: 'mes',
   statsWeek: 0,        // semanas hacia atrás en Estadísticas → Semana
   statsDonutMacro: '', // macro-categoría abierta en el donut ('' = todas)
   statsDonutSub: '',   // subcategoría abierta dentro de esa macro ('' = ninguna)
-  openAcc: new Set(),
+  openAcc: new Set(loadBudgetOpen().macros), // macro-categorías desplegadas en Presupuesto (se recuerda)
+  openSubs: new Set(loadBudgetOpen().subs),  // subcategorías desplegadas en Presupuesto (clave subKey)
   categorySearch: '',
   converterOpen: false,
   taxOpen: false,
@@ -1804,6 +1818,14 @@ function initActions() {
         else ui.openAcc.add(d.macro);
         renderBudgetsView();
         break;
+      case 'toggle-sub': {
+        const k = subKey(d.macro, d.sub);
+        if (ui.openSubs.has(k)) ui.openSubs.delete(k);
+        else ui.openSubs.add(k);
+        renderBudgetsView();
+        break;
+      }
+      case 'budget-expand-all': toggleAllBudgets(); break;
       case 'remove-concept': removeCustomConcept(d.macro, d.sub, d.concepto); break;
       case 'open-catalog':
         closeModal('sheetsConfigModal');
@@ -2735,7 +2757,7 @@ function catalogEditButtons(attrs, label) {
     </span>`;
 }
 
-function conceptsBlock(macro, subs, conceptSpent = {}) {
+function conceptsBlock(macro, subs, conceptSpent = {}, trend = null, forceOpen = false) {
   const m = escapeHtml(macro);
   const cur = displayCurrency() === 'CAD' ? 'CA$' : '$';
   return subs.map(([sub, list]) => {
@@ -2748,18 +2770,28 @@ function conceptsBlock(macro, subs, conceptSpent = {}) {
     const subFuera = subTotal - subSpent;
     const subPct = subLimit > 0 ? (subSpent / subLimit) * 100 : 0;
     const subLevel = budgetLevel(subSpent, subLimit);
+    // Mes anterior, con la misma cuenta que se muestra (lo que tiene límite, o todo si no hay límites)
+    const prevKeys = trend ? Object.keys(trend.prevConcept).filter(k => k.startsWith(prefix)) : [];
+    const subPrev = prevKeys.filter(k => subLimit <= 0 || state.data.presupuestosConcepto[k] > 0).reduce((a, k) => a + trend.prevConcept[k], 0);
+    const subTrend = trend ? budgetTrendHtml(subLimit > 0 ? subSpent : subTotal, subPrev, trend) : '';
+    const open = forceOpen || ui.openSubs.has(subKey(macro, sub));
     const head = subLimit > 0
       ? `<span class="text-[11px] shrink-0 text-right ${BUDGET_TEXT[subLevel]}">${state.formatMoney(subSpent)} de <b class="text-on-surface">${state.formatMoney(subLimit)}</b> · ${Math.round(subPct)}%</span>`
       : `<span class="text-[11px] text-on-surface-variant shrink-0 text-right">Gastado ${state.formatMoney(subTotal)}</span>`;
     return `
     <div class="p-2.5 bg-surface-container-lowest rounded-lg shadow-xs space-y-1.5">
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-body-md font-semibold text-on-surface min-w-0 truncate">${escapeHtml(sub)}</span>
+      <button type="button" data-action="toggle-sub" data-macro="${m}" data-sub="${escapeHtml(sub)}" aria-expanded="${open}" class="w-full flex items-center justify-between gap-2 text-left">
+        <span class="flex items-center gap-0.5 min-w-0">
+          <span class="material-symbols-outlined text-[18px] text-on-surface-variant shrink-0 transition-transform duration-200 ${open ? 'rotate-90' : ''}">chevron_right</span>
+          <span class="text-body-md font-semibold text-on-surface truncate">${escapeHtml(sub)}</span>
+          <span class="text-[11px] text-outline shrink-0">· ${list.length}</span>
+        </span>
         ${head}
-      </div>
+      </button>
       ${subLimit > 0 ? `
-        <div class="w-full h-2 rounded-full bg-surface-container-high overflow-hidden"><div class="h-full rounded-full ${BUDGET_BAR[subLevel]}" style="width: ${Math.min(subPct, 100)}%"></div></div>
-        <p class="text-[11px] ${subLevel === 'over' ? 'text-error' : subLevel === 'near' ? 'text-amber-700' : subLevel === 'full' ? 'text-primary' : 'text-secondary'}">${budgetRemainText(subLevel, subSpent, subLimit)}${subFuera > 0 ? `<span class="text-on-surface-variant"> · + ${state.formatMoney(subFuera)} en conceptos sin límite</span>` : ''}</p>` : ''}
+        ${budgetBarHtml(subSpent, subLimit, subLevel)}
+        <p class="text-[11px] ${subLevel === 'over' ? 'text-error' : subLevel === 'near' ? 'text-amber-700' : subLevel === 'full' ? 'text-primary' : 'text-secondary'}">${budgetRemainText(subLevel, subSpent, subLimit)}${subFuera > 0 ? `<span class="text-on-surface-variant"> · + ${state.formatMoney(subFuera)} en conceptos sin límite</span>` : ''}${subTrend ? ` · ${subTrend}` : ''}</p>` : subTrend ? `<p class="text-[11px]">${subTrend}</p>` : ''}
+      <div class="${open ? '' : 'hidden'} space-y-1.5">
       ${list.map(c => {
         const attrs = `data-macro="${m}" data-sub="${escapeHtml(sub)}" data-concepto="${escapeHtml(c)}"`;
         const custom = isCustomConcept(macro, sub, c);
@@ -2768,6 +2800,7 @@ function conceptsBlock(macro, subs, conceptSpent = {}) {
         const spent = conceptSpent[k] || 0;
         const pct = limit > 0 ? (spent / limit) * 100 : 0;
         const level = budgetLevel(spent, limit);
+        const cTrend = trend ? budgetTrendHtml(spent, trend.prevConcept[k] || 0, trend) : '';
         return `
           <div class="border-t border-slate-100 pt-1.5">
             <div class="flex items-center justify-between gap-2">
@@ -2781,10 +2814,12 @@ function conceptsBlock(macro, subs, conceptSpent = {}) {
             </div>
             <div class="flex items-center gap-2 mt-0.5">
               <span class="text-[11px] ${BUDGET_TEXT[level]} whitespace-nowrap">Gastado ${state.formatMoney(spent)}${limit > 0 ? ` · ${level === 'full' ? '✓ completo' : level === 'over' ? `+${state.formatMoney(spent - limit)}` : `${Math.round(pct)}%`}` : ''}</span>
-              ${limit > 0 ? `<div class="flex-1 h-1.5 rounded-full bg-surface-container-high overflow-hidden"><div class="h-full rounded-full ${BUDGET_BAR[level]}" style="width: ${Math.min(pct, 100)}%"></div></div>` : ''}
+              ${limit > 0 ? `<div class="flex-1">${budgetBarHtml(spent, limit, level, 'h-1.5')}</div>` : ''}
             </div>
+            ${cTrend ? `<p class="text-[10px] text-right leading-tight">${cTrend}</p>` : ''}
           </div>`;
       }).join('')}
+      </div>
     </div>`;
   }).join('');
 }
@@ -2869,6 +2904,7 @@ function saveNewCategory() {
     form.sub = sub;
     form.concepto = concepto;
     ui.openAcc.add(macro);
+    ui.openSubs.add(subKey(macro, sub));
     ui.catalogOpen.add(macro);
     state.queueCatalogOp('addCatalog', { type: 'gasto', macro, sub, concepto });
     closeModal('categoryModal');
@@ -2886,6 +2922,7 @@ function saveNewCategory() {
   form.sub = sub;
   form.concepto = concepto;
   ui.openAcc.add(macro);
+  ui.openSubs.add(subKey(macro, sub));
   ui.catalogOpen.add(macro);
   closeModal('categoryModal');
   renderAll();
@@ -3234,14 +3271,24 @@ function renderBudgetsView() {
 
   const monthGastos = state.gastosEntre(...state.monthBounds(key));
   const { spent: macroTotals, fuera: macroFuera } = state.budgetSpent(monthGastos);
-  // Gastado del mes por concepto (clave = budgetKey)
-  const conceptSpent = {};
-  monthGastos.forEach(g => {
-    const k = budgetKey(g.macroCategoria, g.subcategoria, g.concepto);
-    conceptSpent[k] = (conceptSpent[k] || 0) + itemCOP(g);
-  });
+  const conceptSpent = conceptSpentOf(monthGastos);
+  // Mes anterior, para comparar
+  const prevKey = shiftMonth(key, -1);
+  const prevGastos = state.gastosEntre(...state.monthBounds(prevKey));
+  const { spent: prevMacro } = state.budgetSpent(prevGastos);
+  const trend = { label: shortMonthLabel(prevKey).toLowerCase(), isCurrent: b.isCurrent, prevConcept: conceptSpentOf(prevGastos) };
   const categorias = getCategorias();
   const q = normalizeText(ui.categorySearch.trim());
+
+  // Expandir / contraer todo
+  const allOpen = budgetsAllOpen(categorias);
+  const expandBtn = document.getElementById('budgetExpandAll');
+  if (expandBtn) {
+    expandBtn.innerHTML = `<span class="material-symbols-outlined text-[18px]">${allOpen ? 'unfold_less' : 'unfold_more'}</span>${allOpen ? 'Contraer' : 'Expandir'}`;
+    expandBtn.title = allOpen ? 'Contraer todas las categorías' : 'Abrir todas las categorías y subcategorías';
+    expandBtn.setAttribute('aria-pressed', allOpen);
+  }
+  saveBudgetOpen();
 
   const cards = Object.keys(categorias).map(macro => {
     const conf = categorias[macro];
@@ -3254,6 +3301,7 @@ function renderBudgetsView() {
     const projected = b.isCurrent && day > 0 ? (spent / day) * dim : spent;
 
     const level = budgetLevel(spent, limit);
+    const macroTrend = budgetTrendHtml(spent, prevMacro[macro] || 0, trend);
     let status, statusClass;
     if (limit <= 0) { status = 'Sin límite asignado'; statusClass = 'text-outline'; }
     else if (level === 'over') { status = `Excedido por ${state.formatMoney(spent - limit)}`; statusClass = 'text-error'; }
@@ -3287,22 +3335,20 @@ function renderBudgetsView() {
           </div>
           <span class="text-label-md font-semibold text-on-surface-variant shrink-0">${limit > 0 ? `${Math.round(pctRaw)}%` : '—'}</span>
         </div>
-        <div class="w-full h-2 rounded-full bg-surface-container-high overflow-hidden">
-          <div class="h-full rounded-full transition-all duration-500 ${BUDGET_BAR[level]}" style="width: ${Math.min(pctRaw, 100)}%;"></div>
-        </div>
+        ${budgetBarHtml(spent, limit, level)}
         <div class="flex items-center justify-between gap-3">
-          <span class="text-body-sm text-on-surface-variant">Gastado <b class="text-on-surface">${state.formatMoney(spent)}</b>${macroFuera[macro] > 0 ? `<span class="block text-[11px]" title="Gastos de conceptos sin límite: no cuentan contra el presupuesto">+ ${state.formatMoney(macroFuera[macro])} sin límite</span>` : ''}</span>
+          <span class="text-body-sm text-on-surface-variant">Gastado <b class="text-on-surface">${state.formatMoney(spent)}</b>${macroFuera[macro] > 0 ? `<span class="block text-[11px]" title="Gastos de conceptos sin límite: no cuentan contra el presupuesto">+ ${state.formatMoney(macroFuera[macro])} sin límite</span>` : ''}${macroTrend ? `<span class="block text-[11px]">${macroTrend}</span>` : ''}</span>
           ${limitField}
         </div>
         <button type="button" class="w-full pt-1 flex items-center justify-between text-body-sm text-secondary font-semibold" data-action="toggle-acc" data-macro="${m}" aria-expanded="${isOpen}">
           <span class="flex items-center gap-1">
             <span class="material-symbols-outlined text-[18px]">account_tree</span>
-            Límites por concepto
+            ${isOpen ? 'Ocultar subcategorías' : `Ver subcategorías (${subs.length})`}
           </span>
           <span class="material-symbols-outlined text-[20px] transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}">expand_more</span>
         </button>
         <div class="${isOpen ? '' : 'hidden'} -mx-space-md -mb-space-md px-space-md pb-space-md pt-2 bg-surface-container-low rounded-b-xl space-y-2">
-          ${conceptsBlock(macro, subs, conceptSpent)}
+          ${conceptsBlock(macro, subs, conceptSpent, trend, !!q)}
         </div>
       </div>
     `;
@@ -3331,6 +3377,60 @@ function budgetRemainText(level, spent, limit) {
   if (level === 'over') return `Excedido por ${state.formatMoney(spent - limit)}`;
   if (level === 'full') return '✓ Completo: justo el límite';
   return `Quedan ${state.formatMoney(limit - spent)}`;
+}
+
+// Barra de presupuesto. Si se excede, la barra se llena y se ve dónde estaba el límite:
+// la parte hasta el límite en rojo suave y lo que se pasó en rojo fuerte.
+function budgetBarHtml(spent, limit, level, h = 'h-2') {
+  const track = `w-full ${h} rounded-full bg-surface-container-high overflow-hidden`;
+  if (level === 'over') {
+    const at = Math.max(0, Math.min(100, (limit / spent) * 100));
+    return `<div class="${track} flex" title="Límite ${state.formatMoney(limit)} · te pasaste ${state.formatMoney(spent - limit)}"><div class="h-full bg-error/30" style="width: ${at}%"></div><div class="h-full flex-1 bg-error border-l-2 border-white"></div></div>`;
+  }
+  const pct = limit > 0 ? Math.min((spent / limit) * 100, 100) : 0;
+  return `<div class="${track}"><div class="h-full rounded-full transition-all duration-500 ${BUDGET_BAR[level]}" style="width: ${pct}%"></div></div>`;
+}
+
+// Comparación con el mes anterior. En el mes en curso solo se dice cuánto fue el mes pasado:
+// el mes aún no termina, así que una flecha «gastaste menos» engañaría.
+function budgetTrendHtml(cur, prev, t) {
+  if (!(cur > 0) && !(prev > 0)) return '';
+  const pl = escapeHtml(t.label);
+  if (t.isCurrent) return `<span class="text-on-surface-variant">${pl}: ${state.formatMoney(prev)}</span>`;
+  if (!(prev > 0)) return `<span class="text-on-surface-variant">nuevo (en ${pl} nada)</span>`;
+  const diff = toDisplay(cur - prev);
+  if (Math.abs(diff) < 0.005) return `<span class="text-on-surface-variant">= que ${pl}</span>`;
+  const up = diff > 0;
+  return `<span class="${up ? 'text-amber-700' : 'text-secondary'}" title="${pl}: ${state.formatMoney(prev)}">${up ? '↑' : '↓'} ${state.formatMoney(Math.abs(cur - prev))} vs. ${pl}</span>`;
+}
+
+// Gastado por concepto (clave = budgetKey)
+function conceptSpentOf(gastos) {
+  const out = {};
+  gastos.forEach(g => {
+    const k = budgetKey(g.macroCategoria, g.subcategoria, g.concepto);
+    out[k] = (out[k] || 0) + itemCOP(g);
+  });
+  return out;
+}
+
+function budgetsAllOpen(categorias) {
+  return Object.entries(categorias).every(([macro, conf]) => ui.openAcc.has(macro)
+    && Object.keys(conf.subcategorias).every(sub => ui.openSubs.has(subKey(macro, sub))));
+}
+
+function toggleAllBudgets() {
+  const categorias = getCategorias();
+  if (budgetsAllOpen(categorias)) {
+    ui.openAcc.clear();
+    ui.openSubs.clear();
+  } else {
+    Object.entries(categorias).forEach(([macro, conf]) => {
+      ui.openAcc.add(macro);
+      Object.keys(conf.subcategorias).forEach(sub => ui.openSubs.add(subKey(macro, sub)));
+    });
+  }
+  renderBudgetsView();
 }
 
 // Límite en la moneda que se está mostrando, para el campo editable
@@ -3425,9 +3525,95 @@ function renderStatisticsView() {
   }
 
   renderDonut(gastos, totalGastos, macroTotals);
+  renderBudgetVsSpent(period, r);
   renderMonthlyBars();
   renderConceptTrend();
   renderTopConcepts(gastos, totalSpent);
+}
+
+// Presupuesto vs. gasto de los conceptos con límite. Los límites son mensuales: en Año se
+// comparan con el límite × los meses del año que van (con los límites de hoy).
+function renderBudgetVsSpent(period, r) {
+  const box = document.getElementById('statBudgetBars');
+  if (!box) return;
+  const sumEl = document.getElementById('statBudgetSummary');
+  const concepts = state.conceptBudgetsOf();
+  const setSummary = html => { if (sumEl) sumEl.innerHTML = html; };
+  if (concepts.length === 0) {
+    setText('statBudgetMonth', '');
+    setSummary('Aún no hay conceptos con límite.');
+    box.innerHTML = `<button type="button" data-action="goto" data-view="presupuestos" class="self-start text-label-md text-secondary font-semibold hover:underline">Poner límites en Presupuesto</button>`;
+    return;
+  }
+  if (period !== 'mes' && period !== 'anio') {
+    setText('statBudgetMonth', '');
+    setSummary('Los límites son mensuales: elige <b>Mes</b> o <b>Año</b> para compararlos.');
+    box.innerHTML = '';
+    return;
+  }
+  let months = 1;
+  let gastos;
+  if (period === 'mes') {
+    gastos = state.gastosEntre(...state.monthBounds(ui.viewMonth));
+    setText('statBudgetMonth', `${capitalize(monthLabel(ui.viewMonth))}`);
+  } else {
+    const year = ui.viewMonth.slice(0, 4);
+    const cur = currentMonthKey();
+    const lastMonth = year === cur.slice(0, 4) ? Number(cur.slice(5, 7)) : 12;
+    const firstMonth = year === firstDataMonth().slice(0, 4) ? Number(firstDataMonth().slice(5, 7)) : 1;
+    months = Math.max(1, lastMonth - firstMonth + 1);
+    gastos = state.gastosEntre(r.start, r.end);
+    setText('statBudgetMonth', `${year} · límite × ${months} ${months === 1 ? 'mes' : 'meses'}`);
+  }
+  const spentBy = conceptSpentOf(gastos);
+  const categorias = getCategorias();
+  const order = Object.keys(categorias);
+  const rows = concepts.map(c => {
+    const limit = state.budgetToCOP(c.limite) * months;
+    const spent = spentBy[budgetKey(c.macro, c.sub, c.concepto)] || 0;
+    return { ...c, limit, spent, level: budgetLevel(spent, limit) };
+  });
+  const groups = {};
+  rows.forEach(x => (groups[x.macro] = groups[x.macro] || []).push(x));
+  const macros = Object.keys(groups).sort((a, b) => (order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999));
+
+  const totalLimit = rows.reduce((a, x) => a + x.limit, 0);
+  const totalSpent = rows.reduce((a, x) => a + x.spent, 0);
+  const count = lvl => rows.filter(x => x.level === lvl).length;
+  const chips = [
+    ['ok', 'vas bien', 'vas bien', 'bg-secondary'], ['near', 'cerca del tope', 'cerca del tope', 'bg-amber-500'],
+    ['full', 'completo', 'completos', 'bg-primary'], ['over', 'excedido', 'excedidos', 'bg-error']
+  ].filter(([l]) => count(l) > 0)
+    .map(([l, one, many, bg]) => `<span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full ${bg}"></span>${count(l)} ${count(l) === 1 ? one : many}</span>`).join('');
+  setSummary(`<span class="block">Gastado <b class="text-on-surface">${state.formatMoney(totalSpent)}</b> de <b class="text-on-surface">${state.formatMoney(totalLimit)}</b> en ${rows.length} conceptos con límite</span>
+    <span class="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] mt-1">${chips}</span>`);
+
+  box.innerHTML = macros.map(macro => {
+    const list = groups[macro].sort((a, b) => (b.spent / b.limit) - (a.spent / a.limit));
+    const color = categorias[macro]?.color || '#94a3b8';
+    const mLimit = list.reduce((a, x) => a + x.limit, 0);
+    const mSpent = list.reduce((a, x) => a + x.spent, 0);
+    const mLevel = budgetLevel(mSpent, mLimit);
+    return `
+      <div class="flex flex-col gap-2">
+        <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-1">
+          <span class="flex items-center gap-1.5 min-w-0 text-body-sm font-bold text-on-surface"><span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${color}"></span><span class="truncate">${escapeHtml(macro)}</span></span>
+          <span class="text-[11px] shrink-0 ${BUDGET_TEXT[mLevel]}">${state.formatMoney(mSpent)} de ${state.formatMoney(mLimit)}</span>
+        </div>
+        ${list.map(x => {
+          const pct = Math.round((x.spent / x.limit) * 100);
+          const tag = x.level === 'full' ? '✓' : x.level === 'over' ? `+${state.formatMoney(x.spent - x.limit)}` : `${pct}%`;
+          return `
+          <div class="flex flex-col gap-1" title="${escapeHtml(`${x.sub} · ${x.concepto}`)}">
+            <div class="flex items-baseline justify-between gap-2 text-[12px]">
+              <span class="truncate text-on-surface">${escapeHtml(shortConcept(x.concepto))}<span class="text-outline"> · ${escapeHtml(x.sub)}</span></span>
+              <span class="shrink-0 whitespace-nowrap ${BUDGET_TEXT[x.level]}">${state.formatMoney(x.spent)} <span class="text-outline font-normal">/ ${state.formatMoney(x.limit)}</span> · ${tag}</span>
+            </div>
+            ${budgetBarHtml(x.spent, x.limit, x.level, 'h-2.5')}
+          </div>`;
+        }).join('')}
+      </div>`;
+  }).join('');
 }
 
 // ‹ › de Estadísticas: mueve el mes, el año o la semana mostrados (nunca más allá de hoy)

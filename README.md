@@ -46,6 +46,7 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - Periodos: semana, mes, año y todo el historial. Las flechas ‹ › mueven el periodo elegido (semana anterior, mes anterior, año anterior).
   - Gasto total con la comparación contra el periodo anterior (por ejemplo «↓ 9% vs. noviembre»), ingresos, ahorro neto y promedio por día.
   - **En qué se va el dinero**: donut por macro-categoría; al tocar una se ve el reparto por subcategoría, y al tocar una subcategoría, por concepto. La flecha vuelve un nivel atrás.
+  - **Presupuesto vs. gasto**: cada concepto con límite, agrupado por macro-categoría, con su barra (gastado contra límite, con los mismos colores de Presupuesto), ordenado del más usado al menos usado y un resumen de cuántos van bien, cerca del tope, completos o excedidos. En *Año* compara con el límite × los meses que van del año (con los límites actuales); en *Semana* y *Todo* no aplica, porque los límites son mensuales.
   - **Últimos 6 meses**: barras de ingresos vs. gastos con el valor sobre cada barra.
   - **Evolución**: una línea por macro-categoría con el gasto de cada mes (máximo 12, desde el primer registro) y el promedio mensual. Al elegir una categoría, la gráfica pasa a sus subcategorías; al elegir además una subcategoría, a sus conceptos. Una lista con casillas elige qué líneas dibujar (quedan marcadas las 3 con más gasto).
   - **Dónde más gastas**: top 5 de conceptos del periodo.
@@ -59,6 +60,9 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
 - 💰 **Presupuesto**
   - Límites mensuales editables en línea por macro-categoría, estado de cada uno y proyección de cierre de mes.
   - **Límite por concepto**: al abrir una macro-categoría aparecen sus subcategorías y conceptos (los mismos de Registrar), cada concepto con su campo de límite mensual, lo gastado en el mes y su barra. La subcategoría compara lo gastado en sus conceptos con límite contra la suma de esos límites (con barra y lo que queda), y la macro-categoría también; lo gastado en conceptos sin límite se muestra aparte («+ X sin límite») y no cuenta contra el presupuesto, ni en el total, ni en Inicio, ni en las alertas. Si ninguno de sus conceptos tiene límite, la macro-categoría usa su límite general (editable como antes) y cuenta todo su gasto.
+  - **Colores**: verde (vas bien), ámbar (desde el 85 %), verde oscuro con ✓ (completo: gastaste justo el límite, por ejemplo un alquiler fijo) y rojo solo si te pasas. Cuando te pasas, la barra se llena y se ve dónde estaba el límite: rojo suave hasta el límite y rojo fuerte lo que te pasaste.
+  - **Comparación con el mes anterior** en cada macro-categoría, subcategoría y concepto: en meses cerrados, «↑ CA$X vs. oct» (más que el mes anterior) o «↓» (menos); en el mes en curso solo se muestra cuánto fue el mes pasado, porque el mes aún no termina.
+  - **Agrupar / desagrupar**: cada macro-categoría se abre para ver sus subcategorías, y cada subcategoría para ver sus conceptos (con sus límites). *Expandir* / *Contraer* abre o cierra todo; lo abierto se recuerda en el dispositivo. Al buscar, todo se abre.
   - Con el script v7 los límites se guardan en la pestaña **Presupuestos** de la hoja y se comparten entre dispositivos; desde la v9 también los límites por concepto.
   - Buscador de conceptos; toca un concepto para registrarlo.
   - **Conceptos propios**: botón *Concepto* para añadir conceptos, subcategorías y macro-categorías nuevas.

@@ -659,6 +659,19 @@
           <div id="donutLegendContainer" class="flex flex-col gap-space-sm pt-space-xs"></div>
         </div>
 
+        <!-- Presupuesto vs. gasto de los conceptos con límite -->
+        <div id="statBudgetCard" class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-secondary text-[22px]">fact_check</span>
+              <h2 class="font-headline-sm text-on-surface truncate">Presupuesto vs. gasto</h2>
+            </div>
+            <span id="statBudgetMonth" class="text-[11px] text-on-surface-variant text-right"></span>
+          </div>
+          <p id="statBudgetSummary" class="text-body-sm text-on-surface-variant"></p>
+          <div id="statBudgetBars" class="flex flex-col gap-space-md"></div>
+        </div>
+
         <!-- Últimos 6 meses -->
         <div class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
           <div class="flex items-center justify-between gap-2">
@@ -860,7 +873,10 @@
 
         <div class="flex items-center justify-between">
           <h2 class="text-headline-sm text-on-surface">Límites por categoría</h2>
-          <button type="button" data-action="reset-budgets" class="text-label-md text-secondary font-semibold hover:underline">Restablecer</button>
+          <div class="flex items-center gap-3 shrink-0">
+            <button type="button" id="budgetExpandAll" data-action="budget-expand-all" class="inline-flex items-center gap-0.5 whitespace-nowrap text-label-md text-secondary font-semibold hover:underline">Expandir</button>
+            <button type="button" data-action="reset-budgets" class="text-label-md text-on-surface-variant font-semibold hover:underline">Restablecer</button>
+          </div>
         </div>
 
         <div class="flex items-center bg-surface-container-lowest rounded-xl shadow-xs px-3 h-11 min-w-0">
@@ -870,12 +886,12 @@
             <span class="material-symbols-outlined text-[18px]">close</span>
           </button>
         </div>
-        <p class="text-[11px] text-outline -mt-2">Abre una categoría para poner límite a sus conceptos. Montos en CAD.</p>
+        <p class="text-[11px] text-outline -mt-2">Abre una categoría y luego una subcategoría para poner límite a sus conceptos. Montos en CAD.</p>
         <p class="text-[11px] text-on-surface-variant flex flex-wrap gap-x-3 gap-y-1 -mt-1">
           <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-secondary"></span>Vas bien</span>
           <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>Cerca del tope</span>
           <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-primary"></span>✓ Completo</span>
-          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-error"></span>Excedido</span>
+          <span class="flex items-center gap-1"><span class="w-5 h-2.5 rounded-full overflow-hidden flex"><span class="w-1/2 bg-error/30"></span><span class="flex-1 bg-error border-l border-white"></span></span>Excedido (rojo fuerte = lo que te pasaste)</span>
         </p>
 
         <div id="budgetList" class="space-y-space-sm pb-6"></div>
