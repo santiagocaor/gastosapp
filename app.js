@@ -3374,7 +3374,6 @@ function renderBudgetsView() {
   // Mes anterior, para comparar
   const prevKey = shiftMonth(key, -1);
   const prevGastos = state.gastosEntre(...state.monthBounds(prevKey));
-  const { spent: prevMacro, fuera: prevFuera } = state.budgetSpent(prevGastos);
   const trend = { label: monthLabel(prevKey).toLowerCase(), isCurrent: b.isCurrent, prevConcept: conceptSpentOf(prevGastos) };
 
   // Proyección: solo se extiende al resto del mes lo variable. Los gastos fijos (recurrentes y
@@ -3412,7 +3411,6 @@ function renderBudgetsView() {
 
     const level = budgetLevel(spent, limit);
     const fueraM = macroFuera[macro] || 0;
-    const macroTrend = budgetTrendHtml(spent + fueraM, (prevMacro[macro] || 0) + (prevFuera[macro] || 0), trend);
     let status, statusClass;
     if (limit <= 0) { status = 'Sin límite asignado'; statusClass = 'text-outline'; }
     else if (level === 'over') { status = `Excedido por ${state.formatMoney(spent - limit)}`; statusClass = 'text-error'; }
@@ -3448,13 +3446,8 @@ function renderBudgetsView() {
         </div>
         ${budgetBarHtml(spent, limit, level)}
         <div class="flex items-center justify-between gap-3">
-          <span class="text-body-sm text-on-surface-variant">Gastaste <b class="text-on-surface">${state.formatMoney(spent + fueraM)}</b></span>
+          <span class="text-body-sm text-on-surface-variant"${fueraM > 0 ? ` title="Además gastaste ${escapeHtml(state.formatMoney(fueraM))} en conceptos sin límite, que no cuentan en la barra"` : ''}>Gastaste <b class="text-on-surface">${state.formatMoney(spent)}</b></span>
           ${limitField}
-        </div>
-        <div class="text-[11px] text-on-surface-variant space-y-0.5 -mt-1">
-          ${byConcepts ? `<p>El límite es la suma de los límites de sus conceptos.</p>` : ''}
-          ${fueraM > 0 ? `<p>Con límite: ${state.formatMoney(spent)} · Sin límite: ${state.formatMoney(fueraM)} (no cuenta en la barra)</p>` : ''}
-          ${macroTrend ? `<p>${macroTrend}</p>` : ''}
         </div>
         <button type="button" class="w-full pt-1 flex items-center justify-between text-body-sm text-secondary font-semibold" data-action="toggle-acc" data-macro="${m}" aria-expanded="${isOpen}">
           <span class="flex items-center gap-1">
