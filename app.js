@@ -1590,6 +1590,7 @@ const ui = {
   converterOpen: false,
   taxOpen: false,
   mov: { q: '', type: 'all', cat: 'all', concept: 'all', period: 'mes' }, // filtros de la pestaña Movimientos
+  movFiltersOpen: false, // panel de filtros desplegado en Movimientos
   openAccount: null, // cuenta desplegada en la pestaña Cuentas
   catalogOpen: new Set(), // macro-categorías desplegadas en Ajustes → Categorías
   catEditing: null   // { mode: 'rename' | 'move', path } en el modal de edición del catálogo
@@ -1776,7 +1777,16 @@ function initActions() {
         ui.converterOpen = !ui.converterOpen;
         renderConverterToggle();
         break;
-      case 'edit': startEdit(d.type, d.id); break;
+      case 'edit': markEditHintSeen(); startEdit(d.type, d.id); break;
+      case 'mov-filters':
+        ui.movFiltersOpen = !ui.movFiltersOpen;
+        renderMovementsView();
+        break;
+      case 'mov-clear':
+        if (d.f === 'all') Object.assign(ui.mov, { type: 'all', cat: 'all', concept: 'all', period: 'mes' });
+        else ui.mov[d.f] = d.f === 'period' ? 'mes' : 'all';
+        renderMovementsView();
+        break;
       case 'delete': deleteItem(d.type, d.id); break;
       case 'set-type': setFormType(d.type); break;
       case 'select-macro':
@@ -2089,92 +2099,128 @@ function renderDashboard() {
   setText('budgetRemainingText', remText);
 }
 
+// Ícono de un movimiento: según su concepto o subcategoría (regalo, ropa, comida…), y si no hay
+// uno que encaje, el de su macro-categoría. Así la lista se distingue de un vistazo.
+const MOV_ICONS = [
+  [/regalo/, 'redeem'], [/celebra|cumplea|navidad|fiesta/, 'celebration'], [/ropa|calzado|vestimenta|zapato/, 'checkroom'],
+  [/restaurante|bebida|cafe|comida|pizza/, 'restaurant'], [/supermercado|mercado/, 'shopping_cart'], [/alquiler|arriendo/, 'home'],
+  [/articulos hogar|mueble|hogar/, 'chair'], [/gasolina|combustible/, 'local_gas_station'], [/opus|bus|metro|pasaje/, 'directions_bus'],
+  [/parqueadero|parking/, 'local_parking'], [/mantenimiento|mecanic|repuesto/, 'build'], [/matricula|licencia|permiso/, 'badge'],
+  [/seguro/, 'shield'], [/medicamento|farmacia|suplemento|salud oral|tratamiento/, 'medication'], [/peluquer|skin|belleza|cabello/, 'content_cut'],
+  [/internet/, 'wifi'], [/telefon|celular/, 'smartphone'], [/energia|luz|hydro/, 'bolt'], [/colegio|guarderia|libro|educacion|util/, 'school'],
+  [/suscrip|\bias?\b|streaming/, 'subscriptions'], [/interes|tarjeta|\btc\b/, 'credit_card'], [/prestamo|cuota/, 'payments'],
+  [/impuesto|tramite|dian/, 'account_balance'], [/loteria/, 'casino'], [/juego|actividad|espectaculo|cine/, 'sports_esports'],
+  [/accesorio|joya|lujo/, 'diamond'], [/cuota de manejo|banco/, 'account_balance_wallet']
+];
+function movementIcon(m) {
+  if (m.type !== 'gasto') return ingresoCatalog()[m.tipoIngreso]?.icon || INGRESO_ICONS[m.tipoIngreso] || 'trending_up';
+  for (const txt of [m.concepto, m.subcategoria]) {
+    const t = normalizeText(txt);
+    if (!t) continue;
+    const hit = MOV_ICONS.find(([re]) => re.test(t));
+    if (hit) return hit[1];
+  }
+  return macroConf(m.macroCategoria).icon;
+}
+
+// Etiqueta corta de una cuenta con el color de su banco: [WS] Santiago
+function accountChip(nombre) {
+  if (!nombre) return '';
+  const acc = state.account(nombre);
+  const bank = bankOf(nombre);
+  const credit = (acc?.tipo || accountTypeFromName(nombre)) === 'credito';
+  const owner = acc?.titular || (String(nombre).match(/\s-\s(.+)$/) || [])[1] || '';
+  const tag = bank
+    ? `<span class="inline-flex items-center px-1 rounded text-[9px] font-bold leading-[14px]" style="background:${bank.bg};color:${bank.fg}">${escapeHtml(bank.sigla)}</span>`
+    : `<span class="truncate">${escapeHtml(accountShortName(nombre))}</span>`;
+  return `<span class="inline-flex items-center gap-1 shrink-0" title="${escapeHtml(nombre)}">${tag}${credit ? '<span class="material-symbols-outlined text-[13px] text-outline">credit_card</span>' : ''}${owner ? `<span>${escapeHtml(owner)}</span>` : ''}</span>`;
+}
+
+// Fila compacta de un movimiento (dentro de una tarjeta por día). Título: la nota si la hay
+// (dice más: «Ropa para Martín»); si no, el concepto. Debajo: concepto o subcategoría · cuenta.
 function movementRow(m) {
   const isGasto = m.type === 'gasto';
-  const sign = isGasto ? '-' : '+';
-  const color = isGasto ? 'text-on-surface font-semibold' : 'text-secondary font-bold';
-  const icon = isGasto ? macroConf(m.macroCategoria).icon : (ingresoCatalog()[m.tipoIngreso]?.icon || INGRESO_ICONS[m.tipoIngreso] || 'trending_up');
-  const title = escapeHtml(shortConcept(m.concepto) || (isGasto ? m.subcategoria : m.tipoIngreso));
-  const subtitle = escapeHtml(isGasto ? `${m.macroCategoria} › ${m.subcategoria}` : `Ingreso › ${m.tipoIngreso}`);
+  const color = isGasto ? macroConf(m.macroCategoria).color : '#006c49';
+  const concept = shortConcept(m.concepto) || (isGasto ? m.subcategoria : m.tipoIngreso) || 'Sin concepto';
+  const title = m.nota ? m.nota : concept;
+  const detail = m.nota ? concept : (isGasto ? (m.subcategoria && m.subcategoria !== concept ? m.subcategoria : m.macroCategoria) : `Ingreso · ${m.tipoIngreso || ''}`);
   const pending = m.synced === false && state.data.googleScriptUrl
     ? (m.syncError
-      ? `<span class="material-symbols-outlined text-[14px] text-error align-middle" title="${escapeHtml(m.syncError)}">sync_problem</span>`
-      : `<span class="material-symbols-outlined text-[14px] text-outline align-middle" title="Pendiente de enviar a Google Sheets">cloud_off</span>`)
+      ? `<span class="material-symbols-outlined text-[14px] text-error" title="${escapeHtml(m.syncError)}">sync_problem</span>`
+      : `<span class="material-symbols-outlined text-[14px] text-outline" title="Pendiente de enviar a Google Sheets">cloud_off</span>`)
     : '';
-  // Cuenta (o, en registros antiguos sin cuenta, el medio de pago)
-  const acc = m.cuenta ? state.account(m.cuenta) : null;
-  const medio = m.cuenta
-    ? `<span class="material-symbols-outlined text-[14px] text-outline align-middle">${TIPOS_CUENTA[acc?.tipo || accountTypeFromName(m.cuenta)].icon}</span> ${escapeHtml(accountShortName(m.cuenta))}${acc?.titular ? ` · ${escapeHtml(acc.titular)}` : ''}`
-    : isGasto && MEDIOS_PAGO[m.medioPago]
-      ? `<span class="material-symbols-outlined text-[14px] text-outline align-middle" title="${MEDIOS_PAGO[m.medioPago].label}">${MEDIOS_PAGO[m.medioPago].icon}</span>`
-      : '';
-  const recurring = m.recurrenteId
-    ? `<span class="material-symbols-outlined text-[14px] text-secondary align-middle" title="Movimiento recurrente">event_repeat</span>`
-    : '';
+  const medio = m.cuenta ? accountChip(m.cuenta)
+    : isGasto && MEDIOS_PAGO[m.medioPago] ? `<span class="material-symbols-outlined text-[14px] text-outline" title="${MEDIOS_PAGO[m.medioPago].label}">${MEDIOS_PAGO[m.medioPago].icon}</span>` : '';
+  const recurring = m.recurrenteId ? `<span class="material-symbols-outlined text-[14px] text-secondary" title="Movimiento recurrente">event_repeat</span>` : '';
   // Monto en la moneda original cuando no coincide con la que se está mostrando
   const itemCurrency = m.moneda === 'CAD' ? 'CAD' : 'COP';
   const original = itemCurrency !== displayCurrency()
-    ? `<span class="text-[11px] text-outline whitespace-nowrap">${formatCurrency(itemCurrency === 'CAD' ? m.montoOriginal : m.valor, itemCurrency)}</span>`
-    : '';
-
+    ? `<span class="block text-[10px] text-outline whitespace-nowrap">${formatCurrency(itemCurrency === 'CAD' ? m.montoOriginal : m.valor, itemCurrency)}</span>` : '';
   return `
-    <div role="button" tabindex="0" data-action="edit" data-type="${m.type}" data-id="${escapeHtml(m.id)}" class="p-3 bg-surface-container-lowest rounded-xl shadow-xs flex items-center justify-between transition-colors hover:bg-surface-container-low active:bg-surface-container-low group cursor-pointer" title="Toca para editar">
-      <div class="flex items-center gap-3 min-w-0">
-        <div class="w-10 h-10 rounded-full ${isGasto ? 'bg-secondary-container/40 text-secondary' : 'bg-secondary text-on-secondary'} flex items-center justify-center shrink-0">
-          <span class="material-symbols-outlined text-[20px]">${icon}</span>
-        </div>
-        <div class="flex flex-col min-w-0">
-          <span class="text-body-md font-semibold text-on-surface truncate">${title}</span>
-          <span class="text-body-sm text-on-surface-variant truncate">${subtitle}</span>
-          ${medio || recurring || pending ? `<span class="text-[11px] text-outline truncate">${medio} ${recurring}${pending}</span>` : ''}
-          ${m.nota ? `<span class="text-[11px] text-outline truncate italic">${escapeHtml(m.nota)}</span>` : ''}
-        </div>
+    <div role="button" tabindex="0" data-action="edit" data-type="${m.type}" data-id="${escapeHtml(m.id)}" class="px-3 py-2.5 flex items-center gap-3 transition-colors hover:bg-surface-container-low active:bg-surface-container-low group cursor-pointer" title="Toca para editar">
+      <div class="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style="background:${color}1f;color:${color}">
+        <span class="material-symbols-outlined text-[19px]">${movementIcon(m)}</span>
       </div>
-      <div class="flex items-center gap-1 shrink-0 pl-2">
-        <span class="flex flex-col items-end leading-tight">
-          <span class="font-data-metric text-[15px] tracking-tight ${color} whitespace-nowrap">${sign}${state.formatMoney(itemCOP(m))}</span>
-          ${original}
-          <span class="text-[11px] text-on-surface-variant whitespace-nowrap">${escapeHtml(formatDisplayDate(m.fecha))}</span>
-        </span>
-        <button aria-label="Eliminar" data-action="delete" data-type="${m.type}" data-id="${escapeHtml(m.id)}" class="[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-full text-on-surface-variant hover:text-error hover:bg-error-container/40 transition-opacity" type="button">
-          <span class="material-symbols-outlined text-[18px]">delete</span>
-        </button>
+      <div class="flex-1 min-w-0">
+        <p class="text-body-md font-semibold text-on-surface truncate">${escapeHtml(title)}</p>
+        <p class="text-[12px] text-on-surface-variant flex items-center gap-1.5 min-w-0"><span class="truncate">${escapeHtml(detail)}</span>${medio ? '<span class="text-outline">·</span>' : ''}${medio}${recurring}${pending}</p>
       </div>
-    </div>
-  `;
+      <div class="shrink-0 text-right leading-tight">
+        <span class="text-body-md font-bold whitespace-nowrap ${isGasto ? 'text-on-surface' : 'text-secondary'}">${isGasto ? '' : '+'}${state.formatMoney(itemCOP(m))}</span>
+        ${original}
+      </div>
+      <button aria-label="Eliminar" data-action="delete" data-type="${m.type}" data-id="${escapeHtml(m.id)}" class="[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus:opacity-100 p-1 -mr-1 rounded-full text-outline hover:text-error hover:bg-error-container/40 transition-opacity shrink-0" type="button">
+        <span class="material-symbols-outlined text-[18px]">delete</span>
+      </button>
+    </div>`;
 }
 
-// Fila de una transferencia entre cuentas (o un ajuste de saldo) en Movimientos
+// Fila compacta de una transferencia entre cuentas (o un ajuste de saldo)
 function transferRow(t) {
   const ajuste = t.cuentaOrigen === AJUSTE_SALDO || t.cuentaDestino === AJUSTE_SALDO;
-  const name = n => n === AJUSTE_SALDO ? AJUSTE_SALDO : accountShortName(n);
-  const owner = n => state.account(n)?.titular;
-  const side = n => `${escapeHtml(name(n))}${owner(n) ? ` · ${escapeHtml(owner(n))}` : ''}`;
+  const side = n => n === AJUSTE_SALDO ? `<span>${escapeHtml(AJUSTE_SALDO)}</span>` : accountChip(n);
   const pending = t.synced === false && state.data.googleScriptUrl
-    ? `<span class="material-symbols-outlined text-[14px] text-outline align-middle" title="Pendiente de enviar a Google Sheets">cloud_off</span>`
-    : '';
+    ? `<span class="material-symbols-outlined text-[14px] text-outline" title="Pendiente de enviar a Google Sheets">cloud_off</span>` : '';
   return `
-    <div class="p-3 bg-surface-container-lowest rounded-xl shadow-xs flex items-center justify-between group">
-      <div class="flex items-center gap-3 min-w-0">
-        <div class="w-10 h-10 rounded-full bg-surface-container-high text-on-surface-variant flex items-center justify-center shrink-0">
-          <span class="material-symbols-outlined text-[20px]">${ajuste ? 'tune' : 'swap_horiz'}</span>
-        </div>
-        <div class="flex flex-col min-w-0">
-          <span class="text-body-md font-semibold text-on-surface truncate">${ajuste ? AJUSTE_SALDO : 'Transferencia'} ${pending}</span>
-          <span class="text-body-sm text-on-surface-variant break-words">${side(t.cuentaOrigen)} → ${side(t.cuentaDestino)}</span>
-          ${t.nota ? `<span class="text-[11px] text-outline truncate italic">${escapeHtml(t.nota)}</span>` : ''}
-        </div>
+    <div class="px-3 py-2.5 flex items-center gap-3 group">
+      <div class="w-9 h-9 rounded-full bg-surface-container-high text-on-surface-variant flex items-center justify-center shrink-0">
+        <span class="material-symbols-outlined text-[19px]">${ajuste ? 'tune' : 'swap_horiz'}</span>
       </div>
-      <div class="flex items-center gap-1 shrink-0 pl-2">
-        <span class="flex flex-col items-end leading-tight">
-          <span class="font-data-metric text-[15px] tracking-tight text-on-surface-variant font-semibold whitespace-nowrap">${state.formatMoney(itemCOP(t))}</span>
-          <span class="text-[11px] text-on-surface-variant whitespace-nowrap">${escapeHtml(formatDisplayDate(t.fecha))}</span>
-        </span>
-        <button aria-label="Eliminar transferencia" data-action="delete-transfer" data-id="${escapeHtml(t.id)}" class="[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-full text-on-surface-variant hover:text-error hover:bg-error-container/40 transition-opacity" type="button">
-          <span class="material-symbols-outlined text-[18px]">delete</span>
-        </button>
+      <div class="flex-1 min-w-0">
+        <p class="text-body-md font-semibold text-on-surface truncate">${escapeHtml(t.nota || (ajuste ? AJUSTE_SALDO : 'Transferencia'))}</p>
+        <p class="text-[12px] text-on-surface-variant flex flex-wrap items-center gap-1">${side(t.cuentaOrigen)}<span class="text-outline">→</span>${side(t.cuentaDestino)}${pending}</p>
       </div>
+      <span class="shrink-0 text-body-md font-semibold text-on-surface-variant whitespace-nowrap">${state.formatMoney(itemCOP(t))}</span>
+      <button aria-label="Eliminar transferencia" data-action="delete-transfer" data-id="${escapeHtml(t.id)}" class="[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus:opacity-100 p-1 -mr-1 rounded-full text-outline hover:text-error hover:bg-error-container/40 transition-opacity shrink-0" type="button">
+        <span class="material-symbols-outlined text-[18px]">delete</span>
+      </button>
     </div>`;
+}
+
+const MOV_CARD = 'bg-surface-container-lowest rounded-xl shadow-xs divide-y divide-slate-100 overflow-hidden';
+const movRowHtml = m => (m.type === 'transferencia' ? transferRow(m) : movementRow(m));
+
+// Encabezado de un día: «Hoy», «Ayer» o «sáb 19 dic»
+function dayLabel(fecha) {
+  if (!isIsoDate(fecha)) return 'Sin fecha';
+  const today = localISODate();
+  if (fecha === today) return 'Hoy';
+  if (fecha === addDays(today, -1)) return 'Ayer';
+  const opts = { weekday: 'short', day: 'numeric', month: 'short' };
+  if (fecha.slice(0, 4) !== today.slice(0, 4)) opts.year = 'numeric';
+  return parseISODate(fecha).toLocaleDateString('es-CO', opts).replace(/\./g, '');
+}
+
+// La ayuda «Toca un movimiento para editarlo» se muestra hasta que se edita uno por primera vez
+const EDIT_HINT_KEY = 'gastosapp_hint_edit_seen';
+function updateEditHints() {
+  let seen = false;
+  try { seen = localStorage.getItem(EDIT_HINT_KEY) === '1'; } catch { /* sin almacenamiento */ }
+  document.querySelectorAll('[data-edit-hint]').forEach(el => el.classList.toggle('hidden', seen));
+}
+function markEditHintSeen() {
+  try { localStorage.setItem(EDIT_HINT_KEY, '1'); } catch { /* sin almacenamiento */ }
+  updateEditHints();
 }
 
 function renderMovementsList() {
@@ -2203,7 +2249,19 @@ function renderMovementsList() {
     return;
   }
 
-  container.innerHTML = all.slice(0, LIMIT).map(movementRow).join('');
+  // Por día, como en Movimientos (la fecha va en el encabezado del día, no en cada fila)
+  const days = [];
+  all.slice(0, LIMIT).forEach(m => {
+    let d = days[days.length - 1];
+    if (!d || d.fecha !== m.fecha) days.push(d = { fecha: m.fecha, items: [] });
+    d.items.push(m);
+  });
+  container.innerHTML = days.map(d => `
+    <div>
+      <p class="px-1 pb-1 text-[12px] font-semibold text-on-surface-variant first-letter:uppercase">${escapeHtml(dayLabel(d.fecha))}</p>
+      <div class="${MOV_CARD}">${d.items.map(movementRow).join('')}</div>
+    </div>`).join('');
+  updateEditHints();
 }
 
 // --------------------------------------------------------
@@ -2344,8 +2402,31 @@ function renderMovementsView() {
   const gastos = sumValor(all.filter(m => m.type === 'gasto'));
   const ingresos = sumValor(all.filter(m => m.type === 'ingreso'));
   setText('movSummaryCount', `${all.length} movimiento${all.length === 1 ? '' : 's'}`);
-  setText('movSummaryExpense', `-${state.formatMoney(gastos, { compact: true })}`);
+  setText('movSummaryExpense', state.formatMoney(gastos, { compact: true }));
   setText('movSummaryIncome', `+${state.formatMoney(ingresos, { compact: true })}`);
+  document.getElementById('movSummaryIncome')?.parentElement.classList.toggle('hidden', f.type === 'gasto');
+  document.getElementById('movSummaryExpense')?.parentElement.classList.toggle('hidden', f.type === 'ingreso');
+
+  // Filtros: plegados tras un botón; los activos se ven como etiquetas que se quitan con ✕
+  const panel = document.getElementById('movFiltersPanel');
+  const chipsBox = document.getElementById('movFilterChips');
+  const catSel = document.getElementById('movCategory');
+  const chipsList = [
+    f.type !== 'all' && ['type', f.type === 'gasto' ? 'Solo gastos' : 'Solo ingresos'],
+    f.period === 'todo' && ['period', 'Todo el historial'],
+    f.cat !== 'all' && ['cat', catSel?.selectedOptions[0]?.textContent || f.cat.slice(2)],
+    f.concept !== 'all' && ['concept', shortConcept(f.concept.slice(2))]
+  ].filter(Boolean);
+  panel?.classList.toggle('hidden', !ui.movFiltersOpen);
+  const fBtn = document.getElementById('movFiltersBtn');
+  if (fBtn) {
+    fBtn.setAttribute('aria-expanded', ui.movFiltersOpen);
+    fBtn.innerHTML = `<span class="material-symbols-outlined text-[18px]">tune</span>Filtros${chipsList.length ? ` <span class="px-1.5 rounded-full bg-secondary text-on-secondary text-[11px] leading-[18px]">${chipsList.length}</span>` : ''}<span class="material-symbols-outlined text-[18px] transition-transform ${ui.movFiltersOpen ? 'rotate-180' : ''}">expand_more</span>`;
+  }
+  if (chipsBox) {
+    chipsBox.innerHTML = chipsList.map(([k, label]) => `<button type="button" data-action="mov-clear" data-f="${k}" class="inline-flex items-center gap-0.5 pl-2.5 pr-1.5 h-8 rounded-full bg-secondary-container/40 text-on-surface text-label-md font-semibold max-w-full" aria-label="Quitar filtro ${escapeHtml(label)}"><span class="truncate">${escapeHtml(label)}</span><span class="material-symbols-outlined text-[16px]">close</span></button>`).join('')
+      + (chipsList.length > 1 ? `<button type="button" data-action="mov-clear" data-f="all" class="h-8 px-2 text-label-md font-semibold text-secondary hover:underline">Quitar todos</button>` : '');
+  }
 
   if (all.length === 0) {
     list.innerHTML = `
@@ -2356,26 +2437,43 @@ function renderMovementsView() {
     return;
   }
 
-  // Agrupados por mes, con el neto de cada uno
+  // Agrupados por mes (con lo que quedó o faltó) y, dentro, por día (con lo gastado ese día)
   const MAX = 300;
   const groups = [];
   all.slice(0, MAX).forEach(m => {
     const k = String(m.fecha || '').slice(0, 7);
     let g = groups[groups.length - 1];
-    if (!g || g.k !== k) groups.push(g = { k, items: [] });
-    g.items.push(m);
+    if (!g || g.k !== k) groups.push(g = { k, days: [] });
+    let d = g.days[g.days.length - 1];
+    if (!d || d.fecha !== m.fecha) g.days.push(d = { fecha: m.fecha, items: [] });
+    d.items.push(m);
   });
   list.innerHTML = groups.map(g => {
-    const net = sumValor(g.items.filter(m => m.type === 'ingreso')) - sumValor(g.items.filter(m => m.type === 'gasto'));
+    const items = g.days.flatMap(d => d.items);
+    const inc = sumValor(items.filter(m => m.type === 'ingreso'));
+    const exp = sumValor(items.filter(m => m.type === 'gasto'));
+    const net = inc - exp;
+    const showNet = f.type === 'all' && inc > 0;
     return `
       <div class="space-y-2">
-        <div class="flex items-center justify-between px-1 pt-1">
+        <div class="flex items-center justify-between gap-2 px-1 pt-1">
           <span class="text-label-lg font-bold text-on-surface">${escapeHtml(/^\d{4}-\d{2}$/.test(g.k) ? monthLabel(g.k, true) : 'Sin fecha')}</span>
-          <span class="text-label-md font-semibold ${net < 0 ? 'text-error' : 'text-secondary'}">Neto ${net < 0 ? '' : '+'}${state.formatMoney(net, { compact: true })}</span>
+          ${showNet ? `<span class="text-label-md font-semibold ${net < 0 ? 'text-error' : 'text-secondary'}">${net < 0 ? 'Te faltaron' : 'Te quedaron'} ${state.formatMoney(Math.abs(net), { compact: true })}</span>` : ''}
         </div>
-        ${g.items.map(m => m.type === 'transferencia' ? transferRow(m) : movementRow(m)).join('')}
+        ${g.days.map(d => {
+          const dayExp = sumValor(d.items.filter(m => m.type === 'gasto'));
+          return `
+          <div>
+            <div class="flex items-center justify-between gap-2 px-1 pb-1 text-[12px] text-on-surface-variant">
+              <span class="font-semibold first-letter:uppercase">${escapeHtml(dayLabel(d.fecha))}</span>
+              ${dayExp > 0 ? `<span>Gastaste ${state.formatMoney(dayExp)}</span>` : ''}
+            </div>
+            <div class="${MOV_CARD}">${d.items.map(movRowHtml).join('')}</div>
+          </div>`;
+        }).join('')}
       </div>`;
   }).join('') + (all.length > MAX ? `<p class="text-center text-[12px] text-outline py-2">Se muestran los ${MAX} más recientes; usa los filtros para acotar.</p>` : '');
+  updateEditHints();
 }
 
 function deleteItem(type, id) {
@@ -3276,7 +3374,6 @@ function renderBudgetsView() {
   // Mes anterior, para comparar
   const prevKey = shiftMonth(key, -1);
   const prevGastos = state.gastosEntre(...state.monthBounds(prevKey));
-  const { spent: prevMacro, fuera: prevFuera } = state.budgetSpent(prevGastos);
   const trend = { label: monthLabel(prevKey).toLowerCase(), isCurrent: b.isCurrent, prevConcept: conceptSpentOf(prevGastos) };
 
   // Proyección: solo se extiende al resto del mes lo variable. Los gastos fijos (recurrentes y
@@ -3314,7 +3411,6 @@ function renderBudgetsView() {
 
     const level = budgetLevel(spent, limit);
     const fueraM = macroFuera[macro] || 0;
-    const macroTrend = budgetTrendHtml(spent + fueraM, (prevMacro[macro] || 0) + (prevFuera[macro] || 0), trend);
     let status, statusClass;
     if (limit <= 0) { status = 'Sin límite asignado'; statusClass = 'text-outline'; }
     else if (level === 'over') { status = `Excedido por ${state.formatMoney(spent - limit)}`; statusClass = 'text-error'; }
@@ -3350,13 +3446,8 @@ function renderBudgetsView() {
         </div>
         ${budgetBarHtml(spent, limit, level)}
         <div class="flex items-center justify-between gap-3">
-          <span class="text-body-sm text-on-surface-variant">Gastaste <b class="text-on-surface">${state.formatMoney(spent + fueraM)}</b></span>
+          <span class="text-body-sm text-on-surface-variant"${fueraM > 0 ? ` title="Además gastaste ${escapeHtml(state.formatMoney(fueraM))} en conceptos sin límite, que no cuentan en la barra"` : ''}>Gastaste <b class="text-on-surface">${state.formatMoney(spent)}</b></span>
           ${limitField}
-        </div>
-        <div class="text-[11px] text-on-surface-variant space-y-0.5 -mt-1">
-          ${byConcepts ? `<p>El límite es la suma de los límites de sus conceptos.</p>` : ''}
-          ${fueraM > 0 ? `<p>Con límite: ${state.formatMoney(spent)} · Sin límite: ${state.formatMoney(fueraM)} (no cuenta en la barra)</p>` : ''}
-          ${macroTrend ? `<p>${macroTrend}</p>` : ''}
         </div>
         <button type="button" class="w-full pt-1 flex items-center justify-between text-body-sm text-secondary font-semibold" data-action="toggle-acc" data-macro="${m}" aria-expanded="${isOpen}">
           <span class="flex items-center gap-1">
