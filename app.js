@@ -1805,6 +1805,7 @@ function initActions() {
         renderStatisticsView();
         break;
       case 'stats-shift': shiftStatsPeriod(Number(d.dir)); break;
+      case 'set-concept-limit': promptConceptLimit(d.macro, d.sub, d.concepto, d.suggest); break;
       case 'stats-budget-group':
         if (!ui.statsBudgetTouched) {
           ui.statsBudgetTouched = true;
@@ -2423,7 +2424,7 @@ function accountRowsHtml(acc) {
         <span class="material-symbols-outlined text-[20px]">${t.icon}</span>
       </span>`;
   const ajusteChip = ajustes.length
-    ? `<span class="text-[11px] text-error font-semibold truncate" title="Ajustes de saldo registrados en esta cuenta">Ajustada ${ajusteTotal < 0 ? '−' : '+'}${formatCurrency(Math.abs(ajusteTotal), 'CAD')}</span>`
+    ? `<span class="text-[11px] text-error font-semibold truncate" title="Corregiste el saldo de esta cuenta a mano (botón Ajustar) por este monto">Saldo corregido ${ajusteTotal < 0 ? '−' : '+'}${formatCurrency(Math.abs(ajusteTotal), 'CAD')}</span>`
     : '';
   const head = `
     <button type="button" data-action="toggle-account" data-account="${escapeHtml(acc.nombre)}" class="w-full flex items-center justify-between gap-3 p-3 text-left" aria-expanded="${open}">
@@ -2574,16 +2575,16 @@ function renderAccountsReconcile() {
       const causes = [
         counts.sinCuenta && `${pl(counts.sinCuenta, 'movimiento', 'movimientos')} sin cuenta`,
         counts.otraCuenta && `${pl(counts.otraCuenta, 'movimiento', 'movimientos')} en cuentas inactivas o que ya no existen`,
-        counts.ajustes && `${pl(counts.ajustes, 'ajuste', 'ajustes')} de saldo`,
+        counts.ajustes && pl(counts.ajustes, 'corrección de saldo hecha a mano', 'correcciones de saldo hechas a mano'),
         counts.transf && `${pl(counts.transf, 'transferencia', 'transferencias')} con cuentas fuera del cálculo`
       ].filter(Boolean);
       alert.innerHTML = `
         <div class="flex items-start gap-2">
           <span class="material-symbols-outlined text-[20px] text-error shrink-0">warning</span>
           <div class="min-w-0 space-y-1">
-            <p class="font-bold text-on-error-container">Hay una diferencia de ${diff < 0 ? '−' : '+'}${formatCurrency(Math.abs(diff), 'CAD')}</p>
-            <p class="text-on-error-container/90">El saldo en cuentas no es igual a saldos iniciales + ingresos − gastos por: ${escapeHtml(causes.join(', '))}.</p>
-            <button type="button" data-action="open-reconcile" class="font-semibold text-error underline underline-offset-2">Ver el cuadre</button>
+            <p class="font-bold text-on-error-container">Tus cuentas no coinciden con tus movimientos por ${diff < 0 ? '−' : '+'}${formatCurrency(Math.abs(diff), 'CAD')}</p>
+            <p class="text-on-error-container/90">El dinero en tus cuentas no es igual a lo que dan tus movimientos (saldos iniciales + ingresos − gastos). Se debe a: ${escapeHtml(causes.join(', '))}.</p>
+            <button type="button" data-action="open-reconcile" class="font-semibold text-error underline underline-offset-2">Ver por qué</button>
           </div>
         </div>`;
     }
@@ -2595,7 +2596,7 @@ function renderAccountsReconcile() {
     [`En cuentas inactivas o que ya no existen${n('otraCuenta')}`, rows.otraCuenta],
     [`Antes de la fecha del saldo inicial${n('antes')} · ya están en ese saldo`, rows.antes],
     ['Saldos iniciales (las deudas restan)', rows.saldos],
-    [`Ajustes de saldo${n('ajustes')}`, rows.ajustes],
+    [`Correcciones de saldo hechas a mano${n('ajustes')}`, rows.ajustes],
     [`Transferencias con cuentas fuera del cálculo${n('transf')}`, rows.transf]
   ].filter(([, v, always]) => always || Math.abs(v) >= 0.005);
   const sum = lines.reduce((a, [, v]) => a + v, 0);
@@ -2780,29 +2781,28 @@ function conceptsBlock(macro, subs, conceptSpent = {}, trend = null, forceOpen =
     const subTotal = allKeys.reduce((a, k) => a + conceptSpent[k], 0);
     const subSpent = allKeys.filter(k => state.data.presupuestosConcepto[k] > 0).reduce((a, k) => a + conceptSpent[k], 0);
     const subFuera = subTotal - subSpent;
-    const subPct = subLimit > 0 ? (subSpent / subLimit) * 100 : 0;
     const subLevel = budgetLevel(subSpent, subLimit);
     // Mes anterior, con la misma cuenta que se muestra (lo que tiene límite, o todo si no hay límites)
-    const prevKeys = trend ? Object.keys(trend.prevConcept).filter(k => k.startsWith(prefix)) : [];
-    const subPrev = prevKeys.filter(k => subLimit <= 0 || state.data.presupuestosConcepto[k] > 0).reduce((a, k) => a + trend.prevConcept[k], 0);
-    const subTrend = trend ? budgetTrendHtml(subLimit > 0 ? subSpent : subTotal, subPrev, trend) : '';
+    // Mes anterior: todo lo gastado en la subcategoría, como el total que se muestra
+    const subPrev = trend ? Object.keys(trend.prevConcept).filter(k => k.startsWith(prefix)).reduce((a, k) => a + trend.prevConcept[k], 0) : 0;
+    const subTrend = trend ? budgetTrendHtml(subTotal, subPrev, trend) : '';
     const open = forceOpen || ui.openSubs.has(subKey(macro, sub));
-    const head = subLimit > 0
-      ? `<span class="text-[11px] shrink-0 text-right ${BUDGET_TEXT[subLevel]}">${state.formatMoney(subSpent)} de <b class="text-on-surface">${state.formatMoney(subLimit)}</b> · ${Math.round(subPct)}%</span>`
-      : `<span class="text-[11px] text-on-surface-variant shrink-0 text-right">Gastado ${state.formatMoney(subTotal)}</span>`;
+    const head = `<span class="text-[11px] text-on-surface-variant shrink-0 text-right">Gastaste <b class="text-on-surface">${state.formatMoney(subTotal)}</b></span>`;
     return `
     <div class="p-2.5 bg-surface-container-lowest rounded-lg shadow-xs space-y-1.5">
       <button type="button" data-action="toggle-sub" data-macro="${m}" data-sub="${escapeHtml(sub)}" aria-expanded="${open}" class="w-full flex items-center justify-between gap-2 text-left">
         <span class="flex items-center gap-0.5 min-w-0">
           <span class="material-symbols-outlined text-[18px] text-on-surface-variant shrink-0 transition-transform duration-200 ${open ? 'rotate-90' : ''}">chevron_right</span>
           <span class="text-body-md font-semibold text-on-surface truncate">${escapeHtml(sub)}</span>
-          <span class="text-[11px] text-outline shrink-0">· ${list.length}</span>
+          <span class="text-[11px] text-outline shrink-0">· ${list.length} ${list.length === 1 ? 'concepto' : 'conceptos'}</span>
         </span>
         ${head}
       </button>
       ${subLimit > 0 ? `
         ${budgetBarHtml(subSpent, subLimit, subLevel)}
-        <p class="text-[11px] ${subLevel === 'over' ? 'text-error' : subLevel === 'near' ? 'text-amber-700' : subLevel === 'full' ? 'text-primary' : 'text-secondary'}">${budgetRemainText(subLevel, subSpent, subLimit)}${subFuera > 0 ? `<span class="text-on-surface-variant"> · + ${state.formatMoney(subFuera)} en conceptos sin límite</span>` : ''}${subTrend ? ` · ${subTrend}` : ''}</p>` : subTrend ? `<p class="text-[11px]">${subTrend}</p>` : ''}
+        <p class="text-[11px] text-on-surface-variant">Con límite: <b class="${BUDGET_TEXT[subLevel]}">${state.formatMoney(subSpent)}</b> de ${state.formatMoney(subLimit)} → <span class="${REMAIN_TEXT[subLevel]}">${budgetRemainShort(subLevel, subSpent, subLimit)}</span></p>
+        ${subFuera > 0 ? `<p class="text-[11px] text-on-surface-variant">Sin límite: ${state.formatMoney(subFuera)} (no cuenta en la barra)</p>` : ''}` : ''}
+      ${subTrend ? `<p class="text-[11px]">${subTrend}</p>` : ''}
       <div class="${open ? '' : 'hidden'} space-y-1.5">
       ${list.map(c => {
         const attrs = `data-macro="${m}" data-sub="${escapeHtml(sub)}" data-concepto="${escapeHtml(c)}"`;
@@ -3269,15 +3269,11 @@ function renderBudgetsView() {
   const b = budgetSummary(key);
   const dim = daysInMonth(key);
   const day = b.isCurrent ? new Date().getDate() : dim;
-  const projectedTotal = b.isCurrent && day > 0 ? (b.spent / day) * dim : b.spent;
 
   setText('budgetHeroMonth', monthLabel(key, true));
   setText('budgetHeroTotal', state.formatMoney(b.budget));
   setText('budgetHeroSpent', state.formatMoney(b.spent));
   setText('budgetHeroRemaining', b.rem >= 0 ? state.formatMoney(b.rem) : `-${state.formatMoney(-b.rem)}`);
-  setText('budgetHeroProjection', b.isCurrent
-    ? `A este ritmo cerrarás el mes en ${state.formatMoney(projectedTotal)}${b.budget > 0 ? ` (${Math.round((projectedTotal / b.budget) * 100)}% del presupuesto)` : ''}`
-    : `Cerraste el mes en ${state.formatMoney(b.spent)}`);
   const heroBar = document.getElementById('budgetHeroBar');
   if (heroBar) heroBar.style.width = `${b.pct}%`;
 
@@ -3287,8 +3283,19 @@ function renderBudgetsView() {
   // Mes anterior, para comparar
   const prevKey = shiftMonth(key, -1);
   const prevGastos = state.gastosEntre(...state.monthBounds(prevKey));
-  const { spent: prevMacro } = state.budgetSpent(prevGastos);
-  const trend = { label: shortMonthLabel(prevKey).toLowerCase(), isCurrent: b.isCurrent, prevConcept: conceptSpentOf(prevGastos) };
+  const { spent: prevMacro, fuera: prevFuera } = state.budgetSpent(prevGastos);
+  const trend = { label: monthLabel(prevKey).toLowerCase(), isCurrent: b.isCurrent, prevConcept: conceptSpentOf(prevGastos) };
+
+  // Proyección: solo se extiende al resto del mes lo variable. Los gastos fijos (recurrentes y
+  // conceptos que ya llegaron justo a su límite, como un alquiler) no se repiten.
+  const isFixed = g => !!g.recurrenteId || budgetLevel(conceptSpent[budgetKey(g.macroCategoria, g.subcategoria, g.concepto)] || 0,
+    state.conceptBudgetCOP(g.macroCategoria, g.subcategoria, g.concepto)) === 'full';
+  const { spent: variableMacro } = state.budgetSpent(monthGastos.filter(g => !isFixed(g)));
+  const factor = b.isCurrent && day > 0 ? dim / day - 1 : 0;
+  const projectedTotal = b.spent + Object.values(variableMacro).reduce((a, v) => a + v, 0) * factor;
+  setText('budgetHeroProjection', b.isCurrent
+    ? `A este ritmo cerrarás el mes en ${state.formatMoney(projectedTotal)}${b.budget > 0 ? ` (${Math.round((projectedTotal / b.budget) * 100)}% del presupuesto)` : ''}. Los gastos fijos (recurrentes y conceptos ya completos) no se repiten en el cálculo.`
+    : `Cerraste el mes en ${state.formatMoney(b.spent)}`);
   const categorias = getCategorias();
   const q = normalizeText(ui.categorySearch.trim());
 
@@ -3310,10 +3317,11 @@ function renderBudgetsView() {
     const limit = state.budgetCOP(macro);
     const spent = macroTotals[macro] || 0;
     const pctRaw = limit > 0 ? (spent / limit) * 100 : 0;
-    const projected = b.isCurrent && day > 0 ? (spent / day) * dim : spent;
+    const projected = spent + (variableMacro[macro] || 0) * factor;
 
     const level = budgetLevel(spent, limit);
-    const macroTrend = budgetTrendHtml(spent, prevMacro[macro] || 0, trend);
+    const fueraM = macroFuera[macro] || 0;
+    const macroTrend = budgetTrendHtml(spent + fueraM, (prevMacro[macro] || 0) + (prevFuera[macro] || 0), trend);
     let status, statusClass;
     if (limit <= 0) { status = 'Sin límite asignado'; statusClass = 'text-outline'; }
     else if (level === 'over') { status = `Excedido por ${state.formatMoney(spent - limit)}`; statusClass = 'text-error'; }
@@ -3325,7 +3333,7 @@ function renderBudgetsView() {
     const m = escapeHtml(macro);
     const byConcepts = state.conceptBudgetsOf(macro).length > 0;
     const limitField = byConcepts
-      ? `<span class="text-body-sm text-on-surface-variant text-right">Límite <b class="text-on-surface">${state.formatMoney(limit)}</b><span class="block text-[11px]">suma de sus conceptos</span></span>`
+      ? `<span class="text-body-sm text-on-surface-variant text-right">Límite <b class="text-on-surface">${state.formatMoney(limit)}</b></span>`
       : `<label class="flex items-center gap-1.5 text-body-sm text-on-surface-variant">
             Límite
             <span class="relative">
@@ -3349,8 +3357,13 @@ function renderBudgetsView() {
         </div>
         ${budgetBarHtml(spent, limit, level)}
         <div class="flex items-center justify-between gap-3">
-          <span class="text-body-sm text-on-surface-variant">Gastado <b class="text-on-surface">${state.formatMoney(spent)}</b>${macroFuera[macro] > 0 ? `<span class="block text-[11px]" title="Gastos de conceptos sin límite: no cuentan contra el presupuesto">+ ${state.formatMoney(macroFuera[macro])} sin límite</span>` : ''}${macroTrend ? `<span class="block text-[11px]">${macroTrend}</span>` : ''}</span>
+          <span class="text-body-sm text-on-surface-variant">Gastaste <b class="text-on-surface">${state.formatMoney(spent + fueraM)}</b></span>
           ${limitField}
+        </div>
+        <div class="text-[11px] text-on-surface-variant space-y-0.5 -mt-1">
+          ${byConcepts ? `<p>El límite es la suma de los límites de sus conceptos.</p>` : ''}
+          ${fueraM > 0 ? `<p>Con límite: ${state.formatMoney(spent)} · Sin límite: ${state.formatMoney(fueraM)} (no cuenta en la barra)</p>` : ''}
+          ${macroTrend ? `<p>${macroTrend}</p>` : ''}
         </div>
         <button type="button" class="w-full pt-1 flex items-center justify-between text-body-sm text-secondary font-semibold" data-action="toggle-acc" data-macro="${m}" aria-expanded="${isOpen}">
           <span class="flex items-center gap-1">
@@ -3384,11 +3397,11 @@ function budgetLevel(spent, limit) {
 }
 const BUDGET_BAR = { ok: 'bg-secondary', near: 'bg-amber-500', full: 'bg-emerald-400', over: 'bg-error', none: 'bg-secondary' };
 const BUDGET_TEXT = { ok: 'text-on-surface-variant', near: 'text-amber-700 font-semibold', full: 'text-primary font-semibold', over: 'text-error font-semibold', none: 'text-on-surface-variant' };
-// Texto corto de lo que queda (o de cuánto se pasó)
-function budgetRemainText(level, spent, limit) {
-  if (level === 'over') return `Excedido por ${state.formatMoney(spent - limit)}`;
-  if (level === 'full') return '✓ Completo: justo el límite';
-  return `Quedan ${state.formatMoney(limit - spent)}`;
+const REMAIN_TEXT = { ok: 'text-secondary', near: 'text-amber-700', full: 'text-primary', over: 'text-error', none: 'text-on-surface-variant' };
+function budgetRemainShort(level, spent, limit) {
+  if (level === 'over') return `te pasaste ${state.formatMoney(spent - limit)}`;
+  if (level === 'full') return '✓ justo el límite';
+  return `quedan ${state.formatMoney(limit - spent)}`;
 }
 
 // Barra de presupuesto. Si se excede, la barra se llena y se ve dónde estaba el límite:
@@ -3403,17 +3416,16 @@ function budgetBarHtml(spent, limit, level, h = 'h-2') {
   return `<div class="${track}"><div class="h-full rounded-full transition-all duration-500 ${BUDGET_BAR[level]}" style="width: ${pct}%"></div></div>`;
 }
 
-// Comparación con el mes anterior. En el mes en curso solo se dice cuánto fue el mes pasado:
-// el mes aún no termina, así que una flecha «gastaste menos» engañaría.
+// Comparación con el mes anterior, siempre con la misma frase («En noviembre: CA$X»). La flecha
+// solo aparece en meses ya cerrados: en el mes en curso aún falta gastar, y «↓» engañaría.
 function budgetTrendHtml(cur, prev, t) {
   if (!(cur > 0) && !(prev > 0)) return '';
-  const pl = escapeHtml(t.label);
-  if (t.isCurrent) return `<span class="text-on-surface-variant">${pl}: ${state.formatMoney(prev)}</span>`;
-  if (!(prev > 0)) return `<span class="text-on-surface-variant">nuevo (en ${pl} nada)</span>`;
+  const base = `En ${escapeHtml(t.label)}: ${prev > 0 ? state.formatMoney(prev) : 'nada'}`;
+  if (t.isCurrent || !(prev > 0)) return `<span class="text-on-surface-variant">${base}</span>`;
   const diff = toDisplay(cur - prev);
-  if (Math.abs(diff) < 0.005) return `<span class="text-on-surface-variant">= que ${pl}</span>`;
+  if (Math.abs(diff) < 0.005) return `<span class="text-on-surface-variant">${base} (igual)</span>`;
   const up = diff > 0;
-  return `<span class="${up ? 'text-amber-700' : 'text-secondary'}" title="${pl}: ${state.formatMoney(prev)}">${up ? '↑' : '↓'} ${state.formatMoney(Math.abs(cur - prev))} vs. ${pl}</span>`;
+  return `<span class="text-on-surface-variant">${base}</span> <span class="${up ? 'text-amber-700' : 'text-secondary'}">(${up ? '↑' : '↓'} ${state.formatMoney(Math.abs(cur - prev))} ${up ? 'más' : 'menos'})</span>`;
 }
 
 // Monto sin «.00» cuando es redondo (CA$117 en vez de CA$117.00)
@@ -3556,12 +3568,6 @@ function renderBudgetVsSpent(period, r) {
   const sumEl = document.getElementById('statBudgetSummary');
   const concepts = state.conceptBudgetsOf();
   const setSummary = html => { if (sumEl) sumEl.innerHTML = html; };
-  if (concepts.length === 0) {
-    setText('statBudgetMonth', '');
-    setSummary('Aún no hay conceptos con límite.');
-    box.innerHTML = `<button type="button" data-action="goto" data-view="presupuestos" class="self-start text-label-md text-secondary font-semibold hover:underline">Poner límites en Presupuesto</button>`;
-    return;
-  }
   if (period !== 'mes' && period !== 'anio') {
     setText('statBudgetMonth', '');
     setSummary('Los límites son mensuales: elige <b>Mes</b> o <b>Año</b> para compararlos.');
@@ -3589,9 +3595,33 @@ function renderBudgetVsSpent(period, r) {
     return { ...c, limit, spent, level: budgetLevel(spent, limit) };
   });
 
+  // Conceptos con gastos pero sin límite, con un límite sugerido: lo gastado en promedio
+  // (en Mes, los 3 meses anteriores con datos; en Año, el promedio mensual del año)
+  const limited = new Set(concepts.map(c => budgetKey(c.macro, c.sub, c.concepto)));
+  const avgBy = {};
+  let avgLabel = 'promedio mensual';
+  if (period === 'mes') {
+    const prevMonths = [1, 2, 3].map(i => shiftMonth(ui.viewMonth, -i)).filter(k => k >= firstDataMonth());
+    avgLabel = `promedio ${prevMonths.length === 1 ? 'del mes anterior' : `de ${prevMonths.length} meses`}`;
+    if (prevMonths.length) {
+      const sp = conceptSpentOf(state.gastosEntre(state.monthBounds(prevMonths[prevMonths.length - 1])[0], state.monthBounds(prevMonths[0])[1]));
+      Object.entries(sp).forEach(([k, v]) => { avgBy[k] = v / prevMonths.length; });
+    }
+  } else {
+    Object.entries(spentBy).forEach(([k, v]) => { avgBy[k] = v / months; });
+  }
+  const free = Object.entries(spentBy).filter(([k, v]) => v > 0 && !limited.has(k)).map(([k, spent]) => {
+    const [macro, sub, concepto] = JSON.parse(k);
+    const general = state.conceptBudgetsOf(macro).length === 0 && state.budgetCOP(macro) > 0;
+    return { macro, sub, concepto, spent, avg: avgBy[k] || 0, general };
+  }).sort((a, b) => b.spent - a.spent);
+
   const totalLimit = rows.reduce((a, x) => a + x.limit, 0);
   const totalSpent = rows.reduce((a, x) => a + x.spent, 0);
-  setSummary(`<span class="block">Gastado <b class="text-on-surface">${moneyShort(totalSpent)}</b> de <b class="text-on-surface">${moneyShort(totalLimit)}</b> en ${rows.length} conceptos con límite</span>`);
+  const freeSpent = free.reduce((a, x) => a + x.spent, 0);
+  setSummary(rows.length
+    ? `Gastaste <b class="text-on-surface">${moneyShort(totalSpent + freeSpent)}</b>: ${moneyShort(totalSpent)} de ${moneyShort(totalLimit)} en ${rows.length} ${rows.length === 1 ? 'concepto' : 'conceptos'} con límite${freeSpent > 0 ? ` y ${moneyShort(freeSpent)} en conceptos sin límite` : ''}.`
+    : `Aún no hay conceptos con límite. Abajo están tus gastos con un límite sugerido: tócalo para ponerlo.`);
 
   // Acordeones por estado: Excedidos (abierto al inicio), Les falta (van bien o cerca del tope) y Completos
   const row = x => {
@@ -3610,6 +3640,21 @@ function renderBudgetVsSpent(period, r) {
       </div>`;
   };
   const sum = (list, f) => list.reduce((a, x) => a + f(x), 0);
+  const freeRow = x => {
+    const suggest = Math.ceil(toDisplay(x.avg));
+    const name = x.concepto ? shortConcept(x.concepto) : 'Sin concepto';
+    return `
+      <div class="flex flex-col gap-0.5 border-t border-slate-100 pt-1.5 first:border-0 first:pt-0" title="${escapeHtml(`${x.macro} · ${x.sub} · ${x.concepto}`)}">
+        <div class="flex items-baseline justify-between gap-2 text-[12px]">
+          <span class="truncate text-on-surface">${escapeHtml(name)}</span>
+          <b class="shrink-0 text-on-surface">${moneyShort(x.spent)}</b>
+        </div>
+        <div class="flex items-center justify-between gap-2 text-[11px] text-on-surface-variant">
+          <span class="min-w-0 truncate">${x.general ? `Cuenta en el límite general de ${escapeHtml(x.macro)}` : x.avg > 0 ? `${avgLabel}: ${moneyShort(x.avg)}` : 'sin gastos antes'}</span>
+          ${x.concepto ? `<button type="button" data-action="set-concept-limit" data-macro="${escapeHtml(x.macro)}" data-sub="${escapeHtml(x.sub)}" data-concepto="${escapeHtml(x.concepto)}" data-suggest="${suggest > 0 ? suggest : ''}" class="shrink-0 font-semibold text-secondary hover:underline">Poner límite</button>` : ''}
+        </div>
+      </div>`;
+  };
   const byPct = (a, b) => (b.spent / b.limit) - (a.spent / a.limit);
   const groupsByState = [
     { id: 'over', label: 'Excedidos', dot: BUDGET_BAR.over, list: rows.filter(x => x.level === 'over'),
@@ -3617,11 +3662,15 @@ function renderBudgetVsSpent(period, r) {
     { id: 'left', label: 'Les falta', dot: BUDGET_BAR.ok, list: rows.filter(x => x.level === 'ok' || x.level === 'near'),
       note: l => `quedan ${moneyShort(sum(l, x => x.limit - x.spent))}`, noteClass: 'text-secondary' },
     { id: 'full', label: 'Completos', dot: BUDGET_BAR.full, list: rows.filter(x => x.level === 'full'),
-      note: () => 'justo el límite', noteClass: 'text-on-surface-variant' }
+      note: () => 'justo el límite', noteClass: 'text-on-surface-variant' },
+    { id: 'free', label: 'Sin límite', dot: 'bg-outline', list: free, render: freeRow, sorted: true,
+      note: l => `${moneyShort(sum(l, x => x.spent))} ${period === 'mes' ? 'este mes' : 'en el año'}`, noteClass: 'text-on-surface-variant' }
   ].filter(g => g.list.length > 0);
   // Si no hay excedidos y aún no se ha tocado ningún acordeón, se abre «Les falta»
+  // Si no hay conceptos con límite, se abre «Sin límite»
   const isOpen = id => ui.statsBudgetOpen.has(id)
-    || (!ui.statsBudgetTouched && id === 'left' && !groupsByState.some(g => g.id === 'over'));
+    || (!ui.statsBudgetTouched && id === 'left' && !groupsByState.some(g => g.id === 'over'))
+    || (!ui.statsBudgetTouched && id === 'free' && rows.length === 0);
   box.innerHTML = groupsByState.map(g => {
     const open = isOpen(g.id);
     const nearCount = g.id === 'left' ? g.list.filter(x => x.level === 'near').length : 0;
@@ -3637,10 +3686,29 @@ function renderBudgetVsSpent(period, r) {
           <span class="text-[11px] shrink-0 ${g.noteClass}">${g.note(g.list)}</span>
         </button>
         <div class="${open ? '' : 'hidden'} flex flex-col gap-2.5 px-2.5 pb-2.5">
-          ${g.list.sort(byPct).map(row).join('')}
+          ${(g.sorted ? g.list : g.list.sort(byPct)).map(g.render || row).join('')}
         </div>
       </div>`;
-  }).join('');
+  }).join('') || `<p class="text-body-sm text-on-surface-variant">Sin gastos en este periodo.</p>`;
+}
+
+// Poner límite a un concepto desde Estadísticas, con el promedio como sugerencia
+function promptConceptLimit(macro, sub, concepto, suggest) {
+  const name = shortConcept(concepto);
+  let msg = `Límite mensual para ${name} (${sub}), en CAD.`;
+  if (suggest) msg += `\nSugerido: ${suggest}, lo que gastas en promedio.`;
+  if (state.conceptBudgetsOf(macro).length === 0 && state.budgetCOP(macro) > 0) {
+    msg += `\n\nOjo: ${macro} tiene hoy un límite general de ${moneyShort(state.budgetCOP(macro))}. Al poner límites por concepto, el límite de ${macro} pasa a ser la suma de los límites de sus conceptos.`;
+  }
+  const raw = prompt(msg, suggest || '');
+  if (raw === null) return;
+  let txt = String(raw).replace(/[^\d.,]/g, '');
+  txt = txt.includes('.') ? txt.replace(/,/g, '') : txt.replace(',', '.');
+  const num = Number(txt);
+  if (!txt || !Number.isFinite(num) || num <= 0) { showToast('Introduce un monto válido para el límite', 'error'); return; }
+  state.setConceptBudget(macro, sub, concepto, num);
+  renderAll();
+  showToast(`Límite de ${name}: ${formatCurrency(num, 'CAD')}`);
 }
 
 // ‹ › de Estadísticas: mueve el mes, el año o la semana mostrados (nunca más allá de hoy)
