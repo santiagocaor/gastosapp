@@ -1582,6 +1582,7 @@ const ui = {
   statsWeek: 0,        // semanas hacia atrás en Estadísticas → Semana
   statsDonutMacro: '', // macro-categoría abierta en el donut ('' = todas)
   statsDonutSub: '',   // subcategoría abierta dentro de esa macro ('' = ninguna)
+  statsBudgetAll: false, // Presupuesto vs. gasto: mostrar también lo que va bien o está completo
   openAcc: new Set(loadBudgetOpen().macros), // macro-categorías desplegadas en Presupuesto (se recuerda)
   openSubs: new Set(loadBudgetOpen().subs),  // subcategorías desplegadas en Presupuesto (clave subKey)
   categorySearch: '',
@@ -1803,6 +1804,10 @@ function initActions() {
         renderStatisticsView();
         break;
       case 'stats-shift': shiftStatsPeriod(Number(d.dir)); break;
+      case 'stats-budget-all':
+        ui.statsBudgetAll = !ui.statsBudgetAll;
+        renderStatisticsView();
+        break;
       case 'open-reconcile': {
         const det = document.getElementById('accReconcile');
         if (det) { det.open = true; det.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
@@ -3370,7 +3375,7 @@ function budgetLevel(spent, limit) {
   if (diff >= -0.005) return 'full';
   return spent / limit >= 0.85 ? 'near' : 'ok';
 }
-const BUDGET_BAR = { ok: 'bg-secondary', near: 'bg-amber-500', full: 'bg-primary', over: 'bg-error', none: 'bg-secondary' };
+const BUDGET_BAR = { ok: 'bg-secondary', near: 'bg-amber-500', full: 'bg-emerald-400', over: 'bg-error', none: 'bg-secondary' };
 const BUDGET_TEXT = { ok: 'text-on-surface-variant', near: 'text-amber-700 font-semibold', full: 'text-primary font-semibold', over: 'text-error font-semibold', none: 'text-on-surface-variant' };
 // Texto corto de lo que queda (o de cuánto se pasó)
 function budgetRemainText(level, spent, limit) {
@@ -3380,12 +3385,12 @@ function budgetRemainText(level, spent, limit) {
 }
 
 // Barra de presupuesto. Si se excede, la barra se llena y se ve dónde estaba el límite:
-// la parte hasta el límite en rojo suave y lo que se pasó en rojo fuerte.
+// la parte hasta el límite en gris y solo lo que se pasó en rojo.
 function budgetBarHtml(spent, limit, level, h = 'h-2') {
   const track = `w-full ${h} rounded-full bg-surface-container-high overflow-hidden`;
   if (level === 'over') {
     const at = Math.max(0, Math.min(100, (limit / spent) * 100));
-    return `<div class="${track} flex" title="Límite ${state.formatMoney(limit)} · te pasaste ${state.formatMoney(spent - limit)}"><div class="h-full bg-error/30" style="width: ${at}%"></div><div class="h-full flex-1 bg-error border-l-2 border-white"></div></div>`;
+    return `<div class="${track} flex" title="Límite ${state.formatMoney(limit)} · te pasaste ${state.formatMoney(spent - limit)}"><div class="h-full bg-outline-variant" style="width: ${at}%"></div><div class="h-full flex-1 bg-error border-l-2 border-white"></div></div>`;
   }
   const pct = limit > 0 ? Math.min((spent / limit) * 100, 100) : 0;
   return `<div class="${track}"><div class="h-full rounded-full transition-all duration-500 ${BUDGET_BAR[level]}" style="width: ${pct}%"></div></div>`;
@@ -3402,6 +3407,11 @@ function budgetTrendHtml(cur, prev, t) {
   if (Math.abs(diff) < 0.005) return `<span class="text-on-surface-variant">= que ${pl}</span>`;
   const up = diff > 0;
   return `<span class="${up ? 'text-amber-700' : 'text-secondary'}" title="${pl}: ${state.formatMoney(prev)}">${up ? '↑' : '↓'} ${state.formatMoney(Math.abs(cur - prev))} vs. ${pl}</span>`;
+}
+
+// Monto sin «.00» cuando es redondo (CA$117 en vez de CA$117.00)
+function moneyShort(cop) {
+  return state.formatMoney(cop).replace(/[.,]00(?!\d)/, '');
 }
 
 // Gastado por concepto (clave = budgetKey)
@@ -3582,38 +3592,57 @@ function renderBudgetVsSpent(period, r) {
   const count = lvl => rows.filter(x => x.level === lvl).length;
   const chips = [
     ['ok', 'vas bien', 'vas bien', 'bg-secondary'], ['near', 'cerca del tope', 'cerca del tope', 'bg-amber-500'],
-    ['full', 'completo', 'completos', 'bg-primary'], ['over', 'excedido', 'excedidos', 'bg-error']
+    ['full', 'completo', 'completos', BUDGET_BAR.full], ['over', 'excedido', 'excedidos', 'bg-error']
   ].filter(([l]) => count(l) > 0)
     .map(([l, one, many, bg]) => `<span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full ${bg}"></span>${count(l)} ${count(l) === 1 ? one : many}</span>`).join('');
-  setSummary(`<span class="block">Gastado <b class="text-on-surface">${state.formatMoney(totalSpent)}</b> de <b class="text-on-surface">${state.formatMoney(totalLimit)}</b> en ${rows.length} conceptos con límite</span>
+  setSummary(`<span class="block">Gastado <b class="text-on-surface">${moneyShort(totalSpent)}</b> de <b class="text-on-surface">${moneyShort(totalLimit)}</b> en ${rows.length} conceptos con límite</span>
     <span class="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] mt-1">${chips}</span>`);
 
-  box.innerHTML = macros.map(macro => {
-    const list = groups[macro].sort((a, b) => (b.spent / b.limit) - (a.spent / a.limit));
+  // Primero lo que requiere atención (excedido o cerca del tope); el resto, al tocar «Ver los otros»
+  const needsAttention = x => x.level === 'over' || x.level === 'near';
+  const attention = rows.filter(needsAttention).length;
+  const others = rows.length - attention;
+  const showAll = ui.statsBudgetAll || attention === 0 && others <= 0;
+  const groupHtml = macro => {
+    const all = groups[macro].sort((a, b) => (b.spent / b.limit) - (a.spent / a.limit));
+    const list = showAll ? all : all.filter(needsAttention);
+    if (list.length === 0) return '';
     const color = categorias[macro]?.color || '#94a3b8';
-    const mLimit = list.reduce((a, x) => a + x.limit, 0);
-    const mSpent = list.reduce((a, x) => a + x.spent, 0);
+    const mLimit = all.reduce((a, x) => a + x.limit, 0);
+    const mSpent = all.reduce((a, x) => a + x.spent, 0);
     const mLevel = budgetLevel(mSpent, mLimit);
     return `
-      <div class="flex flex-col gap-2">
+      <div class="flex flex-col gap-2.5">
         <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-1">
           <span class="flex items-center gap-1.5 min-w-0 text-body-sm font-bold text-on-surface"><span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${color}"></span><span class="truncate">${escapeHtml(macro)}</span></span>
-          <span class="text-[11px] shrink-0 ${BUDGET_TEXT[mLevel]}">${state.formatMoney(mSpent)} de ${state.formatMoney(mLimit)}</span>
+          <span class="text-[11px] shrink-0 ${BUDGET_TEXT[mLevel]}">${moneyShort(mSpent)} de ${moneyShort(mLimit)}</span>
         </div>
         ${list.map(x => {
           const pct = Math.round((x.spent / x.limit) * 100);
-          const tag = x.level === 'full' ? '✓' : x.level === 'over' ? `+${state.formatMoney(x.spent - x.limit)}` : `${pct}%`;
+          const tag = x.level === 'full' ? '✓' : x.level === 'over' ? `+${moneyShort(x.spent - x.limit)}` : `${pct}%`;
           return `
           <div class="flex flex-col gap-1" title="${escapeHtml(`${x.sub} · ${x.concepto}`)}">
             <div class="flex items-baseline justify-between gap-2 text-[12px]">
-              <span class="truncate text-on-surface">${escapeHtml(shortConcept(x.concepto))}<span class="text-outline"> · ${escapeHtml(x.sub)}</span></span>
-              <span class="shrink-0 whitespace-nowrap ${BUDGET_TEXT[x.level]}">${state.formatMoney(x.spent)} <span class="text-outline font-normal">/ ${state.formatMoney(x.limit)}</span> · ${tag}</span>
+              <span class="truncate text-on-surface">${escapeHtml(shortConcept(x.concepto))}</span>
+              <span class="shrink-0 whitespace-nowrap text-on-surface-variant"><b class="${BUDGET_TEXT[x.level]}">${moneyShort(x.spent)}</b> de ${moneyShort(x.limit)}</span>
             </div>
-            ${budgetBarHtml(x.spent, x.limit, x.level, 'h-2.5')}
+            <div class="flex items-center gap-2">
+              <div class="flex-1">${budgetBarHtml(x.spent, x.limit, x.level, 'h-2.5')}</div>
+              <span class="w-14 shrink-0 text-right text-[11px] ${BUDGET_TEXT[x.level]}">${tag}</span>
+            </div>
           </div>`;
         }).join('')}
       </div>`;
-  }).join('');
+  };
+  const body = macros.map(groupHtml).join('');
+  const allGood = !showAll && attention === 0
+    ? `<p class="text-body-sm text-secondary flex items-center gap-1"><span class="material-symbols-outlined text-[18px]">check_circle</span>Todo en orden: ningún concepto excedido ni cerca del tope.</p>` : '';
+  const toggle = others > 0 && attention > 0 || ui.statsBudgetAll
+    ? `<button type="button" data-action="stats-budget-all" class="self-start inline-flex items-center gap-0.5 text-label-md font-semibold text-secondary hover:underline">
+        <span class="material-symbols-outlined text-[18px]">${ui.statsBudgetAll ? 'expand_less' : 'expand_more'}</span>${ui.statsBudgetAll ? 'Ver solo lo que requiere atención' : `Ver los otros ${others}`}
+      </button>`
+    : others > 0 ? `<button type="button" data-action="stats-budget-all" class="self-start inline-flex items-center gap-0.5 text-label-md font-semibold text-secondary hover:underline"><span class="material-symbols-outlined text-[18px]">expand_more</span>Ver los ${others} conceptos</button>` : '';
+  box.innerHTML = allGood + body + toggle;
 }
 
 // ‹ › de Estadísticas: mueve el mes, el año o la semana mostrados (nunca más allá de hoy)
