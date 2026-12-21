@@ -415,7 +415,7 @@
             <h2 id="movementsTitle" class="text-headline-sm text-on-surface truncate">Últimos movimientos</h2>
             <button id="toggleMovementsBtn" data-action="goto" data-view="movimientos" class="text-label-md text-secondary font-semibold hover:underline shrink-0" type="button">Ver todos</button>
           </div>
-          <p class="text-[11px] text-outline -mt-1">Toca un movimiento para editarlo.</p>
+          <p data-edit-hint class="text-[11px] text-outline -mt-1">Toca un movimiento para editarlo.</p>
 
           <div id="recentTransactionsList" class="space-y-2"></div>
         </div>
@@ -757,32 +757,36 @@
           <input id="movSearch" aria-label="Buscar movimientos" class="w-full min-w-0 bg-transparent border-0 outline-none text-body-md text-on-surface placeholder:text-outline ml-2" placeholder="Buscar por concepto, nota o categoría…" type="search"/>
         </div>
 
-        <!-- Filtros -->
-        <div class="flex items-center gap-2">
-          <div id="movTypePills" class="flex-1 flex items-center bg-surface-container-low p-1 rounded-xl" role="group" aria-label="Tipo">
+        <!-- Filtros: plegados; los activos se ven como etiquetas -->
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="movFiltersBtn" type="button" data-action="mov-filters" aria-expanded="false" aria-controls="movFiltersPanel" class="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-surface-container-lowest shadow-xs text-label-md font-semibold text-on-surface">Filtros</button>
+          <div id="movFilterChips" class="contents"></div>
+        </div>
+        <div id="movFiltersPanel" class="hidden space-y-2 p-2 rounded-xl bg-surface-container-lowest shadow-xs">
+          <div id="movTypePills" class="flex items-center bg-surface-container-low p-1 rounded-xl" role="group" aria-label="Tipo">
             <button data-action="mov-type" data-type="all" class="flex-1 py-1.5 rounded-lg text-label-md font-semibold transition-all" type="button">Todos</button>
             <button data-action="mov-type" data-type="gasto" class="flex-1 py-1.5 rounded-lg text-label-md font-semibold transition-all" type="button">Gastos</button>
             <button data-action="mov-type" data-type="ingreso" class="flex-1 py-1.5 rounded-lg text-label-md font-semibold transition-all" type="button">Ingresos</button>
           </div>
-        </div>
-        <div class="flex items-center gap-2">
-          <div id="movPeriodPills" class="flex items-center bg-surface-container-low p-1 rounded-xl shrink-0" role="group" aria-label="Periodo">
-            <button data-action="mov-period" data-period="mes" class="px-2.5 py-1.5 rounded-lg text-label-md font-semibold transition-all whitespace-nowrap" type="button"><span id="movPeriodMonth">Mes</span></button>
-            <button data-action="mov-period" data-period="todo" class="px-2.5 py-1.5 rounded-lg text-label-md font-semibold transition-all" type="button">Todo</button>
+          <div class="flex items-center gap-2">
+            <div id="movPeriodPills" class="flex items-center bg-surface-container-low p-1 rounded-xl shrink-0" role="group" aria-label="Periodo">
+              <button data-action="mov-period" data-period="mes" class="px-2.5 py-1.5 rounded-lg text-label-md font-semibold transition-all whitespace-nowrap" type="button"><span id="movPeriodMonth">Mes</span></button>
+              <button data-action="mov-period" data-period="todo" class="px-2.5 py-1.5 rounded-lg text-label-md font-semibold transition-all" type="button">Todo</button>
+            </div>
+            <label class="sr-only" for="movCategory">Categoría</label>
+            <select id="movCategory" class="flex-1 min-w-0 h-9 px-2 rounded-lg bg-surface-container-low text-on-surface text-label-md border border-slate-200 outline-none focus:ring-2 focus:ring-secondary"></select>
           </div>
-          <label class="sr-only" for="movCategory">Categoría</label>
-          <select id="movCategory" class="flex-1 min-w-0 h-9 px-2 rounded-lg bg-surface-container-low text-on-surface text-label-md border border-slate-200 outline-none focus:ring-2 focus:ring-secondary"></select>
+          <label class="sr-only" for="movConcept">Concepto</label>
+          <select id="movConcept" class="w-full h-9 px-2 rounded-lg bg-surface-container-low text-on-surface text-label-md border border-slate-200 outline-none focus:ring-2 focus:ring-secondary"></select>
         </div>
-        <label class="sr-only" for="movConcept">Concepto</label>
-        <select id="movConcept" class="w-full h-9 px-2 rounded-lg bg-surface-container-low text-on-surface text-label-md border border-slate-200 outline-none focus:ring-2 focus:ring-secondary"></select>
-        <p class="text-[11px] text-outline">Toca un movimiento para editarlo.</p>
+        <p data-edit-hint class="text-[11px] text-outline">Toca un movimiento para editarlo.</p>
 
         <!-- Resumen de lo filtrado -->
         <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface-container-lowest shadow-xs text-label-md">
-          <span id="movSummaryCount" class="font-semibold text-on-surface">0 movimientos</span>
-          <span class="flex items-center gap-3 whitespace-nowrap">
-            <span id="movSummaryIncome" class="font-bold text-secondary">+$0</span>
-            <span id="movSummaryExpense" class="font-bold text-on-surface">-$0</span>
+          <span id="movSummaryCount" class="text-on-surface-variant whitespace-nowrap">0 movimientos</span>
+          <span class="flex items-center gap-3 whitespace-nowrap text-on-surface-variant">
+            <span>Ingresos <b id="movSummaryIncome" class="text-secondary">+$0</b></span>
+            <span>Gastos <b id="movSummaryExpense" class="text-on-surface">$0</b></span>
           </span>
         </div>
 

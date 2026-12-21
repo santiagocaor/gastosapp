@@ -53,10 +53,11 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - El seguimiento de límites está en la pestaña Presupuesto.
 - 🧾 **Movimientos**
   - Todo el historial con buscador (concepto, nota o categoría, sin importar tildes).
-  - Las **transferencias** entre cuentas y los **ajustes de saldo** aparecen en *Todos* y al filtrar por una de sus cuentas (Desde → Hacia, con fecha); no suman en ingresos ni gastos y se borran con la papelera.
-  - Filtros por tipo (gastos/ingresos), categoría, **cuenta**, medio de pago, **concepto** (se ajusta a la categoría elegida) y periodo (mes elegido o todo), con totales de lo filtrado.
-  - Cada movimiento muestra su fecha bajo el monto y la cuenta con que se hizo.
-  - Agrupado por mes con el neto de cada uno; toca un movimiento para editarlo.
+  - **Filtros** plegados tras un botón: tipo (gastos/ingresos), periodo (mes elegido o todo), categoría o **cuenta**, medio de pago y **concepto** (se ajusta a la categoría elegida). Los filtros activos se ven como etiquetas que se quitan con ✕.
+  - Resumen de lo filtrado: «Ingresos +X · Gastos Y».
+  - Agrupado por mes («Te quedaron» o «Te faltaron» X) y, dentro, **por día** («Hoy», «Ayer», «sáb 19 dic») con lo gastado ese día. Filas compactas: el título es la **nota** si la hay (si no, el concepto); debajo, el concepto o la subcategoría y la **cuenta** con el color de su banco (WS, Nu, RBC…). Cada fila tiene un ícono según su concepto o subcategoría (regalo, ropa, comida…) con el color de su macro-categoría. Los gastos van sin signo y los ingresos en verde con «+».
+  - Las **transferencias** entre cuentas y los **ajustes de saldo** aparecen en *Todos* y al filtrar por una de sus cuentas (cuenta → cuenta); no suman en ingresos ni gastos y se borran con la papelera.
+  - La ayuda «Toca un movimiento para editarlo» desaparece después de editar uno por primera vez. Inicio muestra los últimos movimientos con el mismo diseño.
 - 💰 **Presupuesto**
   - Límites mensuales editables en línea por macro-categoría, estado de cada uno y proyección de cierre de mes.
   - **Límite por concepto**: al abrir una macro-categoría aparecen sus subcategorías y conceptos (los mismos de Registrar), cada concepto con su campo de límite mensual, lo gastado en el mes y su barra. La subcategoría compara lo gastado en sus conceptos con límite contra la suma de esos límites (con barra y lo que queda), y la macro-categoría también; lo gastado en conceptos sin límite se muestra aparte («+ X sin límite») y no cuenta contra el presupuesto, ni en el total, ni en Inicio, ni en las alertas. Si ninguno de sus conceptos tiene límite, la macro-categoría usa su límite general (editable como antes) y cuenta todo su gasto.
