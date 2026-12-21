@@ -2747,8 +2747,9 @@ function conceptsBlock(macro, subs, conceptSpent = {}) {
     const subSpent = allKeys.filter(k => state.data.presupuestosConcepto[k] > 0).reduce((a, k) => a + conceptSpent[k], 0);
     const subFuera = subTotal - subSpent;
     const subPct = subLimit > 0 ? (subSpent / subLimit) * 100 : 0;
+    const subLevel = budgetLevel(subSpent, subLimit);
     const head = subLimit > 0
-      ? `<span class="text-[11px] shrink-0 text-right ${subPct > 100 ? 'text-error font-semibold' : 'text-on-surface-variant'}">${state.formatMoney(subSpent)} de <b class="text-on-surface">${state.formatMoney(subLimit)}</b> · ${Math.round(subPct)}%</span>`
+      ? `<span class="text-[11px] shrink-0 text-right ${BUDGET_TEXT[subLevel]}">${state.formatMoney(subSpent)} de <b class="text-on-surface">${state.formatMoney(subLimit)}</b> · ${Math.round(subPct)}%</span>`
       : `<span class="text-[11px] text-on-surface-variant shrink-0 text-right">Gastado ${state.formatMoney(subTotal)}</span>`;
     return `
     <div class="p-2.5 bg-surface-container-lowest rounded-lg shadow-xs space-y-1.5">
@@ -2757,8 +2758,8 @@ function conceptsBlock(macro, subs, conceptSpent = {}) {
         ${head}
       </div>
       ${subLimit > 0 ? `
-        <div class="w-full h-2 rounded-full bg-surface-container-high overflow-hidden"><div class="h-full rounded-full ${subPct >= 85 ? 'bg-error' : 'bg-secondary'}" style="width: ${Math.min(subPct, 100)}%"></div></div>
-        <p class="text-[11px] ${subLimit - subSpent < 0 ? 'text-error' : 'text-secondary'}">${subLimit - subSpent < 0 ? `Excedido por ${state.formatMoney(subSpent - subLimit)}` : `Quedan ${state.formatMoney(subLimit - subSpent)}`}${subFuera > 0 ? `<span class="text-on-surface-variant"> · + ${state.formatMoney(subFuera)} en conceptos sin límite</span>` : ''}</p>` : ''}
+        <div class="w-full h-2 rounded-full bg-surface-container-high overflow-hidden"><div class="h-full rounded-full ${BUDGET_BAR[subLevel]}" style="width: ${Math.min(subPct, 100)}%"></div></div>
+        <p class="text-[11px] ${subLevel === 'over' ? 'text-error' : subLevel === 'near' ? 'text-amber-700' : subLevel === 'full' ? 'text-primary' : 'text-secondary'}">${budgetRemainText(subLevel, subSpent, subLimit)}${subFuera > 0 ? `<span class="text-on-surface-variant"> · + ${state.formatMoney(subFuera)} en conceptos sin límite</span>` : ''}</p>` : ''}
       ${list.map(c => {
         const attrs = `data-macro="${m}" data-sub="${escapeHtml(sub)}" data-concepto="${escapeHtml(c)}"`;
         const custom = isCustomConcept(macro, sub, c);
@@ -2766,6 +2767,7 @@ function conceptsBlock(macro, subs, conceptSpent = {}) {
         const limit = state.conceptBudgetCOP(macro, sub, c);
         const spent = conceptSpent[k] || 0;
         const pct = limit > 0 ? (spent / limit) * 100 : 0;
+        const level = budgetLevel(spent, limit);
         return `
           <div class="border-t border-slate-100 pt-1.5">
             <div class="flex items-center justify-between gap-2">
@@ -2778,8 +2780,8 @@ function conceptsBlock(macro, subs, conceptSpent = {}) {
               </span>
             </div>
             <div class="flex items-center gap-2 mt-0.5">
-              <span class="text-[11px] ${pct > 100 ? 'text-error font-semibold' : 'text-on-surface-variant'} whitespace-nowrap">Gastado ${state.formatMoney(spent)}${limit > 0 ? ` · ${Math.round(pct)}%` : ''}</span>
-              ${limit > 0 ? `<div class="flex-1 h-1.5 rounded-full bg-surface-container-high overflow-hidden"><div class="h-full rounded-full ${pct >= 85 ? 'bg-error' : 'bg-secondary'}" style="width: ${Math.min(pct, 100)}%"></div></div>` : ''}
+              <span class="text-[11px] ${BUDGET_TEXT[level]} whitespace-nowrap">Gastado ${state.formatMoney(spent)}${limit > 0 ? ` · ${level === 'full' ? '✓ completo' : level === 'over' ? `+${state.formatMoney(spent - limit)}` : `${Math.round(pct)}%`}` : ''}</span>
+              ${limit > 0 ? `<div class="flex-1 h-1.5 rounded-full bg-surface-container-high overflow-hidden"><div class="h-full rounded-full ${BUDGET_BAR[level]}" style="width: ${Math.min(pct, 100)}%"></div></div>` : ''}
             </div>
           </div>`;
       }).join('')}
@@ -3251,10 +3253,12 @@ function renderBudgetsView() {
     const pctRaw = limit > 0 ? (spent / limit) * 100 : 0;
     const projected = b.isCurrent && day > 0 ? (spent / day) * dim : spent;
 
+    const level = budgetLevel(spent, limit);
     let status, statusClass;
     if (limit <= 0) { status = 'Sin límite asignado'; statusClass = 'text-outline'; }
-    else if (pctRaw > 100) { status = `Excedido por ${state.formatMoney(spent - limit)}`; statusClass = 'text-error'; }
-    else if (pctRaw >= 85) { status = `Cerca del tope: quedan ${state.formatMoney(limit - spent)}`; statusClass = 'text-error'; }
+    else if (level === 'over') { status = `Excedido por ${state.formatMoney(spent - limit)}`; statusClass = 'text-error'; }
+    else if (level === 'full') { status = '✓ Completo: gastaste justo el límite'; statusClass = 'text-primary'; }
+    else if (level === 'near') { status = `Cerca del tope: quedan ${state.formatMoney(limit - spent)}`; statusClass = 'text-amber-700'; }
     else if (b.isCurrent && projected > limit) { status = `Ojo: a este ritmo llegarás a ${state.formatMoney(projected)}`; statusClass = 'text-on-surface-variant'; }
     else { status = `Vas bien: quedan ${state.formatMoney(limit - spent)}`; statusClass = 'text-secondary'; }
 
@@ -3284,7 +3288,7 @@ function renderBudgetsView() {
           <span class="text-label-md font-semibold text-on-surface-variant shrink-0">${limit > 0 ? `${Math.round(pctRaw)}%` : '—'}</span>
         </div>
         <div class="w-full h-2 rounded-full bg-surface-container-high overflow-hidden">
-          <div class="h-full rounded-full transition-all duration-500 ${pctRaw >= 85 ? 'bg-error' : 'bg-secondary'}" style="width: ${Math.min(pctRaw, 100)}%;"></div>
+          <div class="h-full rounded-full transition-all duration-500 ${BUDGET_BAR[level]}" style="width: ${Math.min(pctRaw, 100)}%;"></div>
         </div>
         <div class="flex items-center justify-between gap-3">
           <span class="text-body-sm text-on-surface-variant">Gastado <b class="text-on-surface">${state.formatMoney(spent)}</b>${macroFuera[macro] > 0 ? `<span class="block text-[11px]" title="Gastos de conceptos sin límite: no cuentan contra el presupuesto">+ ${state.formatMoney(macroFuera[macro])} sin límite</span>` : ''}</span>
@@ -3309,6 +3313,24 @@ function renderBudgetsView() {
       <p class="text-body-md">No hay categorías ni conceptos que coincidan.</p>
     </div>
   `;
+}
+
+// Estado de un gasto frente a su límite. "Completo" es llegar justo al límite (p. ej. un
+// alquiler fijo): no es pasarse, así que no se pinta de rojo. Rojo solo si se excede.
+function budgetLevel(spent, limit) {
+  if (!(limit > 0)) return 'none';
+  const diff = toDisplay(spent - limit); // en la moneda mostrada, con tolerancia de medio centavo
+  if (diff > 0.005) return 'over';
+  if (diff >= -0.005) return 'full';
+  return spent / limit >= 0.85 ? 'near' : 'ok';
+}
+const BUDGET_BAR = { ok: 'bg-secondary', near: 'bg-amber-500', full: 'bg-primary', over: 'bg-error', none: 'bg-secondary' };
+const BUDGET_TEXT = { ok: 'text-on-surface-variant', near: 'text-amber-700 font-semibold', full: 'text-primary font-semibold', over: 'text-error font-semibold', none: 'text-on-surface-variant' };
+// Texto corto de lo que queda (o de cuánto se pasó)
+function budgetRemainText(level, spent, limit) {
+  if (level === 'over') return `Excedido por ${state.formatMoney(spent - limit)}`;
+  if (level === 'full') return '✓ Completo: justo el límite';
+  return `Quedan ${state.formatMoney(limit - spent)}`;
 }
 
 // Límite en la moneda que se está mostrando, para el campo editable
@@ -3788,9 +3810,12 @@ function computeAlerts() {
     if (limit <= 0) return;
     const spent = macroTotals[macro] || 0;
     const pct = (spent / limit) * 100;
-    if (pct > 100) {
-      alerts.push({ level: 'error', icon: 'error', title: `${macro}: presupuesto excedido`, text: `Llevas ${state.formatMoney(spent)} de ${state.formatMoney(limit)} (${Math.round(pct)}%).` });
-    } else if (pct >= 85) {
+    const level = budgetLevel(spent, limit);
+    if (level === 'over') {
+      alerts.push({ level: 'error', icon: 'error', title: `${macro}: presupuesto excedido`, text: `Llevas ${state.formatMoney(spent)} de ${state.formatMoney(limit)}: te pasaste por ${state.formatMoney(spent - limit)}.` });
+    } else if (level === 'full') {
+      alerts.push({ level: 'info', icon: 'check_circle', title: `${macro}: llegaste justo al límite`, text: `Gastaste ${state.formatMoney(spent)} de ${state.formatMoney(limit)}. Cualquier gasto más lo excede.` });
+    } else if (level === 'near') {
       alerts.push({ level: 'warning', icon: 'warning', title: `${macro}: casi al tope`, text: `Has consumido el ${Math.round(pct)}% (${state.formatMoney(spent)} de ${state.formatMoney(limit)}).` });
     }
   });
