@@ -56,10 +56,15 @@
  * Desde la v10: el catálogo de gastos (BDGastos) se edita desde la app. Renombrar también
  * cambia los gastos ya registrados; si el nombre nuevo ya existe, se combinan (así se
  * "elimina moviendo" a otro). Los presupuestos y recurrentes los actualiza la app.
+ *
+ * Desde la v11: la clave (CONFIG.TOKEN) es obligatoria y el GET ya no devuelve datos. Además,
+ * "Último mes" de un recurrente nunca retrocede y una edición rechazada deja la fila como estaba.
  */
 
 const CONFIG = {
-  // Opcional: si pones un texto aquí, la app debe enviar el mismo en Ajustes → Clave.
+  // Obligatoria desde la v11: escribe aquí una clave larga (por ejemplo 20 letras y números al
+  // azar) y la misma en la app, en Ajustes → Clave del script. Sin clave el script no responde,
+  // para que nadie que conozca la URL pueda leer ni cambiar tu hoja.
   TOKEN: '',
   // Tasa CAD→COP de respaldo, solo si nunca se ha recibido una de la app.
   FALLBACK_RATE: 3000,
@@ -150,7 +155,7 @@ const CONFIG = {
   }
 };
 
-const VERSION = 10;
+const VERSION = 11;
 // Columnas comunes que se ubican por su encabezado: [campo, encabezado, sinónimos]
 const EXTRA_COLUMNS = [
   ['id', 'ID', ['id']],
@@ -170,11 +175,12 @@ function extrasFor_(type) {
   });
 }
 
+// Sin datos por GET: cualquiera que abra la URL en el navegador solo ve este aviso
 function doGet(e) {
-  // Compatibilidad: sin clave configurada, GET devuelve el listado
-  if (CONFIG.TOKEN) return json_({ ok: false, error: 'Usa POST con la clave' });
-  return handle_({ action: 'list' });
+  return json_({ ok: false, auth: true, error: CONFIG.TOKEN ? 'Usa POST con la clave' : MISSING_TOKEN_ });
 }
+
+const MISSING_TOKEN_ = 'El script no tiene clave: escribe una en CONFIG.TOKEN de Code.gs, publica una versión nueva y pon la misma en Ajustes → Clave del script.';
 
 function doPost(e) {
   let body;
@@ -183,8 +189,9 @@ function doPost(e) {
   } catch (err) {
     return json_({ ok: false, error: 'JSON inválido' });
   }
-  if (CONFIG.TOKEN && body.token !== CONFIG.TOKEN) {
-    return json_({ ok: false, error: 'Clave incorrecta' });
+  if (!CONFIG.TOKEN) return json_({ ok: false, auth: true, error: MISSING_TOKEN_ });
+  if (String(body.token || '') !== String(CONFIG.TOKEN)) {
+    return json_({ ok: false, auth: true, error: 'Clave incorrecta: revisa Ajustes → Clave del script.' });
   }
   return handle_(body);
 }
@@ -346,11 +353,26 @@ function findRow_(ctx, id) {
 // (lista desplegable), no deja la fila nueva a medias y explica qué columna fue.
 // writes: [[columna, valor, encabezado], ...]
 function writeRow_(sh, row, writes, isNew) {
+  // En una fila que ya existe se guarda lo que había: si la hoja rechaza un valor, la fila
+  // vuelve entera a como estaba (sin fecha o monto nuevos a medias)
+  const before = isNew ? null : writes.map(([c]) => {
+    const cell = sh.getRange(row, c);
+    return { cell, formula: cell.getFormula(), value: cell.getValue() };
+  });
   try {
     writes.forEach(([c, v]) => sh.getRange(row, c).setValue(v));
     SpreadsheetApp.flush(); // las listas desplegables validan al escribir
   } catch (err) {
     if (isNew) writes.forEach(([c]) => sh.getRange(row, c).clearContent());
+    else {
+      before.forEach(b => {
+        try {
+          if (b.formula) b.cell.setFormula(b.formula);
+          else b.cell.setValue(b.value);
+        } catch (e) { /* un valor anterior que la hoja ya no acepta se deja como esté */ }
+      });
+      try { SpreadsheetApp.flush(); } catch (e) {}
+    }
     // El mensaje de Google nombra la celda ("cell C2" / "celda C2"): se traduce a su columna
     const m = String(err && err.message || err).match(/\b([A-Z]{1,3})\d+\b/);
     const col = m ? m[1].split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) : -1;
@@ -678,12 +700,20 @@ function upsertRecurring_(body) {
   const ctx = configSheet_('recurring', true);
   const { sh, cols } = ctx;
   const ids = [];
+  const tz = Session.getScriptTimeZone();
   items.forEach(it => {
     const id = String(it.id || newRecurringId_());
     let row = findRow_(ctx, id);
     const isNew = row < 0;
     if (isNew) row = lastDataRow_(ctx) + 1;
     const gasto = it.type !== 'ingreso';
+    // "Último mes" nunca retrocede: un dispositivo atrasado no vuelve a proponer meses ya
+    // registrados u omitidos en otro
+    let ultimo = /^\d{4}-\d{2}$/.test(String(it.ultimo || '')) ? String(it.ultimo) : '';
+    if (!isNew && cols.ultimo > 0) {
+      const prev = formatMonth_(sh.getRange(row, cols.ultimo).getValue(), tz);
+      if (prev && prev > ultimo) ultimo = prev;
+    }
     writeRow_(sh, row, [
       [cols.id, id, 'ID'],
       [cols.tipo, gasto ? 'Gasto' : 'Ingreso', 'Tipo'],
@@ -698,7 +728,7 @@ function upsertRecurring_(body) {
       [cols.modo, it.modo === 'auto' ? 'Automático' : 'Proponer', 'Modo'],
       [cols.activo, it.activo !== false, 'Activo'],
       // Con "'" Sheets lo guarda como texto (si no, convierte "2026-10" en una fecha)
-      [cols.ultimo, it.ultimo ? "'" + String(it.ultimo) : '', 'Último mes'],
+      [cols.ultimo, ultimo ? "'" + ultimo : '', 'Último mes'],
       [cols.cuenta, String(it.cuenta || ''), 'Cuenta']
     ], isNew);
     ids.push(id);

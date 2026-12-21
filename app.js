@@ -1184,8 +1184,26 @@ class AppState {
     if (type === 'gasto') this.data.gastos = this.data.gastos.filter(g => g.id !== id);
     else if (type === 'transferencia') this.data.transferencias = this.data.transferencias.filter(t => t.id !== id);
     else this.data.ingresos = this.data.ingresos.filter(i => i.id !== id);
-    if (item && item.remote && this.isFullSync()) this.data.pendingDeletes.push({ type, id });
+    // También si se está enviando por primera vez: ese envío puede crearlo en la hoja. El borrado
+    // queda pendiente (así una lectura de la hoja no lo trae de vuelta) y syncItemNow lo envía
+    // en cuanto termina ese envío, en orden.
+    const sending = this._inFlight?.has(`${type}:${id}`);
+    if (item && (item.remote || sending) && this.isFullSync()) this.addPendingDelete(type, id);
     this.save();
+  }
+
+  addPendingDelete(type, id) {
+    if (!this.data.pendingDeletes.some(p => p.type === type && p.id === id)) this.data.pendingDeletes.push({ type, id });
+  }
+
+  // Envía un borrado pendiente; lo quita de la lista si la hoja respondió bien
+  async sendDelete(d) {
+    const r = await this.callSheets({ action: 'delete', type: d.type, id: d.id });
+    if (r.ok) {
+      this.data.pendingDeletes = this.data.pendingDeletes.filter(p => !(p.type === d.type && p.id === d.id));
+      this.save();
+    }
+    return r;
   }
 
   clearAllMovements() {
@@ -1228,17 +1246,32 @@ class AppState {
     // Ya lo envió una llamada anterior de la cola (con su versión más reciente)
     if (item.synced === true) return true;
     const stamp = item.editado;
+    const key = `${type}:${item.id}`;
+    (this._inFlight = this._inFlight || new Set()).add(key);
     let ok;
+    try {
     if (this.isFullSync()) {
       const r = await this.callSheets({ action: 'upsert', ...this.payload(type, item) });
       ok = r.ok === true;
       // La hoja respondió pero rechazó el registro (p. ej. una lista desplegable): se guarda el motivo
-      if (!ok && !r.network) {
+      if (!ok && !r.network && !r.auth) {
         item.syncError = r.error || 'La hoja rechazó el registro';
         this.save();
       }
     } else {
       ok = await this.legacyPost(this.payload(type, item));
+    }
+    } finally {
+      this._inFlight.delete(key);
+    }
+    // Se borró mientras se enviaba: el envío pudo crearlo en la hoja, así que se borra allí ahora
+    if (this.find(type, item.id) !== item) {
+      if (ok && this.isFullSync()) {
+        this.addPendingDelete(type, item.id);
+        this.save();
+        await this.sendDelete({ type, id: item.id });
+      }
+      return false;
     }
     if (ok) {
       if (this.isFullSync()) item.remote = true;
@@ -1257,17 +1290,14 @@ class AppState {
     if (!this.data.googleScriptUrl) return this.pendingCount();
     if (this.isFullSync()) {
       for (const d of [...this.data.pendingDeletes]) {
-        const r = await this.callSheets({ action: 'delete', type: d.type, id: d.id });
-        if (r.ok) {
-          this.data.pendingDeletes = this.data.pendingDeletes.filter(p => !(p.type === d.type && p.id === d.id));
-          this.save();
-        } else if (r.network) {
-          break;
-        }
+        // Si su primer envío sigue en curso, lo borra syncItemNow al terminar (después, no antes)
+        if (this._inFlight?.has(`${d.type}:${d.id}`)) continue;
+        const r = await this.sendDelete(d);
+        if (!r.ok && (r.network || r.auth)) break;
       }
     }
     for (const p of this.getPending()) {
-      if (!(await this.syncItem(p.type, p.item)) && !this.isFullSync()) break;
+      if (!(await this.syncItem(p.type, p.item)) && (!this.isFullSync() || this.authError)) break;
     }
     await this.pushConfig();
     return this.pendingCount();
@@ -1286,6 +1316,13 @@ class AppState {
       });
       const data = await res.json();
       if (!data || data.ok !== true) console.warn('Google Sheets respondió con error:', data);
+      // La clave falta o no coincide: no es culpa de ningún registro; se avisa en Ajustes
+      if (data && data.ok === false && data.auth) {
+        if (this.authError !== data.error) { this.authError = data.error; renderSettingsNotices?.(); }
+      } else if (data && data.ok === true && this.authError) {
+        this.authError = null;
+        renderSettingsNotices?.();
+      }
       return data || { ok: false, error: 'Respuesta vacía' };
     } catch (err) {
       console.error('Error al comunicarse con Google Sheets:', err);
@@ -3775,6 +3812,11 @@ function computeAlerts() {
 // Avisos de sincronización y del Apps Script: se muestran en Ajustes, no en la campana
 function technicalNotices() {
   const notices = [];
+  if (state.authError && state.data.googleScriptUrl) {
+    notices.push({ level: 'error', icon: 'key_off', title: 'Google Sheets no aceptó la clave', text: `${state.authError} Mientras tanto, lo que registres se guarda en el teléfono y se envía después.` });
+  } else if (state.isFullSync() && !state.data.sheetsToken) {
+    notices.push({ level: 'warning', icon: 'lock_open', title: 'Tu hoja no tiene clave', text: 'Quien conozca la URL del script puede leer y cambiar tus datos. Publica la v11 de apps-script/Code.gs con una clave en CONFIG.TOKEN y escribe la misma abajo, en Clave del script.' });
+  }
   const pending = state.pendingCount();
   const rejected = state.getPending().filter(p => p.item.syncError);
   if (pending - rejected.length > 0 && state.data.googleScriptUrl) {
@@ -3807,7 +3849,7 @@ function renderSettingsNotices() {
   box.classList.toggle('hidden', notices.length === 0);
   box.innerHTML = notices.map(n => `
     <div class="p-2.5 rounded-xl bg-surface-container flex items-start gap-2">
-      <span class="material-symbols-outlined text-secondary text-[18px] mt-0.5">${n.icon}</span>
+      <span class="material-symbols-outlined ${n.level === 'info' ? 'text-secondary' : 'text-error'} text-[18px] mt-0.5">${n.icon}</span>
       <div>
         <p class="text-body-sm font-semibold text-on-surface">${escapeHtml(n.title)}</p>
         <p class="text-[12px] text-on-surface-variant">${escapeHtml(n.text)}</p>
