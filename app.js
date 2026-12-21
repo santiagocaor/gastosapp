@@ -1805,6 +1805,14 @@ function initActions() {
         form.conceptoIngreso = '';
         renderFormSelectors();
         break;
+      case 'delete-editing': {
+        const ed = form.editing;
+        if (!ed) break;
+        const before = !!state.find(ed.type, ed.id);
+        deleteItem(ed.type, ed.id);
+        if (before && !state.find(ed.type, ed.id)) { resetForm(); switchView('movimientos'); }
+        break;
+      }
       case 'cancel-edit':
         resetForm();
         switchView('inicio');
@@ -2131,9 +2139,9 @@ function accountChip(nombre) {
   const credit = (acc?.tipo || accountTypeFromName(nombre)) === 'credito';
   const owner = acc?.titular || (String(nombre).match(/\s-\s(.+)$/) || [])[1] || '';
   const tag = bank
-    ? `<span class="inline-flex items-center px-1 rounded text-[9px] font-bold leading-[14px]" style="background:${bank.bg};color:${bank.fg}">${escapeHtml(bank.sigla)}</span>`
+    ? `<span class="inline-flex items-center px-1 rounded text-[11px] font-bold leading-[16px] shrink-0" style="background:${bank.bg};color:${bank.fg}">${escapeHtml(bank.sigla)}</span>`
     : `<span class="truncate">${escapeHtml(accountShortName(nombre))}</span>`;
-  return `<span class="inline-flex items-center gap-1 shrink-0" title="${escapeHtml(nombre)}">${tag}${credit ? '<span class="material-symbols-outlined text-[13px] text-outline">credit_card</span>' : ''}${owner ? `<span>${escapeHtml(owner)}</span>` : ''}</span>`;
+  return `<span class="inline-flex items-center gap-1 min-w-0" title="${escapeHtml(nombre)}">${tag}${credit ? '<span class="material-symbols-outlined text-[13px] text-outline shrink-0">credit_card</span>' : ''}${owner ? `<span class="truncate">${escapeHtml(owner)}</span>` : ''}</span>`;
 }
 
 // Fila compacta de un movimiento (dentro de una tarjeta por día). Título: la nota si la hay
@@ -2143,7 +2151,7 @@ function movementRow(m) {
   const color = isGasto ? macroConf(m.macroCategoria).color : '#006c49';
   const concept = shortConcept(m.concepto) || (isGasto ? m.subcategoria : m.tipoIngreso) || 'Sin concepto';
   const title = m.nota ? m.nota : concept;
-  const detail = m.nota ? concept : (isGasto ? (m.subcategoria && m.subcategoria !== concept ? m.subcategoria : m.macroCategoria) : `Ingreso · ${m.tipoIngreso || ''}`);
+  const detail = m.nota ? concept : (isGasto ? (m.subcategoria && m.subcategoria !== concept ? m.subcategoria : m.macroCategoria) : (m.tipoIngreso || 'Ingreso'));
   const pending = m.synced === false && state.data.googleScriptUrl
     ? (m.syncError
       ? `<span class="material-symbols-outlined text-[14px] text-error" title="${escapeHtml(m.syncError)}">sync_problem</span>`
@@ -2155,7 +2163,7 @@ function movementRow(m) {
   // Monto en la moneda original cuando no coincide con la que se está mostrando
   const itemCurrency = m.moneda === 'CAD' ? 'CAD' : 'COP';
   const original = itemCurrency !== displayCurrency()
-    ? `<span class="block text-[10px] text-outline whitespace-nowrap">${formatCurrency(itemCurrency === 'CAD' ? m.montoOriginal : m.valor, itemCurrency)}</span>` : '';
+    ? `<span class="block text-[11px] text-outline whitespace-nowrap">${formatCurrency(itemCurrency === 'CAD' ? m.montoOriginal : m.valor, itemCurrency)}</span>` : '';
   return `
     <div role="button" tabindex="0" data-action="edit" data-type="${m.type}" data-id="${escapeHtml(m.id)}" class="px-3 py-2.5 flex items-center gap-3 transition-colors hover:bg-surface-container-low active:bg-surface-container-low group cursor-pointer" title="Toca para editar">
       <div class="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style="background:${color}1f;color:${color}">
@@ -2163,15 +2171,12 @@ function movementRow(m) {
       </div>
       <div class="flex-1 min-w-0">
         <p class="text-body-md font-semibold text-on-surface truncate">${escapeHtml(title)}</p>
-        <p class="text-[12px] text-on-surface-variant flex items-center gap-1.5 min-w-0"><span class="truncate">${escapeHtml(detail)}</span>${medio ? '<span class="text-outline">·</span>' : ''}${medio}${recurring}${pending}</p>
+        <p class="text-[12px] text-on-surface-variant flex items-center gap-1.5 min-w-0"><span class="truncate shrink-0 max-w-[70%]">${escapeHtml(detail)}</span>${medio ? '<span class="text-outline shrink-0">·</span>' : ''}${medio}${recurring}${pending}</p>
       </div>
       <div class="shrink-0 text-right leading-tight">
         <span class="text-body-md font-bold whitespace-nowrap ${isGasto ? 'text-on-surface' : 'text-secondary'}">${isGasto ? '' : '+'}${state.formatMoney(itemCOP(m))}</span>
         ${original}
       </div>
-      <button aria-label="Eliminar" data-action="delete" data-type="${m.type}" data-id="${escapeHtml(m.id)}" class="[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus:opacity-100 p-1 -mr-1 rounded-full text-outline hover:text-error hover:bg-error-container/40 transition-opacity shrink-0" type="button">
-        <span class="material-symbols-outlined text-[18px]">delete</span>
-      </button>
     </div>`;
 }
 
@@ -2666,6 +2671,7 @@ function renderAccountsReconcile() {
   const alert = document.getElementById('accAlert');
   const hasDiff = Math.abs(diff) >= 0.01;
   document.getElementById('navCuentasDot')?.classList.toggle('hidden', !hasDiff);
+  document.getElementById('accReconcile')?.classList.toggle('hidden', !hasDiff);
   if (alert) {
     alert.classList.toggle('hidden', !hasDiff);
     if (hasDiff) {
@@ -2919,7 +2925,7 @@ function conceptsBlock(macro, subs, conceptSpent = {}, trend = null, forceOpen =
               <span class="text-[11px] ${BUDGET_TEXT[level]} whitespace-nowrap">Gastado ${state.formatMoney(spent)}${limit > 0 ? ` · ${level === 'full' ? '✓ completo' : level === 'over' ? `+${state.formatMoney(spent - limit)}` : `${Math.round(pct)}%`}` : ''}</span>
               ${limit > 0 ? `<div class="flex-1">${budgetBarHtml(spent, limit, level, 'h-1.5')}</div>` : ''}
             </div>
-            ${cTrend ? `<p class="text-[10px] text-right leading-tight">${cTrend}</p>` : ''}
+            ${cTrend ? `<p class="text-[11px] text-right leading-tight">${cTrend}</p>` : ''}
           </div>`;
       }).join('')}
       </div>
@@ -3572,7 +3578,6 @@ function renderStatisticsView() {
   const totalGastos = sumValor(gastos);
   const totalIngresos = sumValor(state.ingresosEntre(r.start, r.end));
   const macroTotals = state.macroTotals(gastos);
-  const totalSpent = totalGastos || 1;
 
   document.querySelectorAll('#statPeriodPills [data-period]').forEach(btn => {
     const active = btn.dataset.period === period;
@@ -3629,7 +3634,7 @@ function renderStatisticsView() {
         const diff = totalGastos - prev;
         const pct = Math.round(Math.abs(diff / prev) * 100);
         const less = diff <= 0;
-        cmp.className = `inline-flex flex-wrap items-center gap-1.5 py-1.5 px-2.5 rounded-lg self-start ${less ? 'bg-secondary-container text-on-secondary-container' : 'bg-error-container text-on-error-container'}`;
+        cmp.className = `inline-flex flex-wrap items-center gap-1.5 py-1.5 px-2.5 rounded-lg self-start ${less ? 'bg-secondary-container text-on-secondary-container' : 'bg-amber-100 text-amber-900'}`;
         cmp.title = `${less ? 'Menos' : 'Más'} que ${r.prevLabel}: ${state.formatMoney(Math.abs(diff))}`;
         cmp.innerHTML = `<span class="font-label-md font-semibold">${less ? '↓' : '↑'} ${pct}% vs. ${escapeHtml(r.prevLabel)}</span>`;
       }
@@ -3640,7 +3645,6 @@ function renderStatisticsView() {
   renderBudgetVsSpent(period, r);
   renderMonthlyBars();
   renderConceptTrend();
-  renderTopConcepts(gastos, totalSpent);
 }
 
 // Presupuesto vs. gasto de los conceptos con límite. Los límites son mensuales: en Año se
@@ -3966,7 +3970,7 @@ function lineChartHtml(keys, series, aria) {
   const xLabels = keys.map((k, i) => {
     const cur = k === ui.viewMonth;
     const yr = i === 0 || k.endsWith('-01') ? ` ${k.slice(2, 4)}` : '';
-    const st = status[i] ? `<text x="${xs[i].toFixed(1)}" y="${base + 30}" text-anchor="middle" font-size="9" fill="#9ca3af">${MONTH_STATUS_LABEL[status[i]]}</text>` : '';
+    const st = status[i] ? `<text x="${xs[i].toFixed(1)}" y="${base + 30}" text-anchor="middle" font-size="11" fill="#6b7280">${MONTH_STATUS_LABEL[status[i]]}</text>` : '';
     return `<text x="${xs[i].toFixed(1)}" y="${base + 17}" text-anchor="middle" font-size="11" ${cur ? 'font-weight="700" fill="#1b6d24"' : 'fill="#6b7280"'}>${escapeHtml(shortMonthLabel(k))}${yr}</text>${st}`;
   }).join('');
   const lines = series.map(x => {
@@ -4152,49 +4156,21 @@ function renderMonthlyBars() {
     <div class="flex-1 flex flex-col items-center gap-0.5 min-w-0" title="${escapeHtml(monthLabel(d.k, true))}${d.st ? ` (${MONTH_STATUS_LABEL[d.st]})` : ''}: ingresos ${state.formatMoney(d.inc)}, gastos ${state.formatMoney(d.exp)}, ${net < 0 ? 'faltaron' : 'quedaron'} ${state.formatMoney(Math.abs(net))}">
       <div class="w-full h-32 flex items-end justify-center gap-1">
         <div class="flex flex-col items-center justify-end h-full min-w-0" style="width: 46%">
-          <span class="text-[9px] sm:text-[10px] font-semibold text-secondary whitespace-nowrap">${d.inc > 0 ? escapeHtml(val(d.inc)) : ''}</span>
+          <span class="text-[11px] font-semibold text-secondary whitespace-nowrap">${d.inc > 0 ? escapeHtml(val(d.inc)) : ''}</span>
           <div class="w-full max-w-[14px] rounded-t bg-secondary-fixed-dim transition-all duration-500" style="height: ${(d.inc / max) * 80}%"></div>
         </div>
         <div class="flex flex-col items-center justify-end h-full min-w-0" style="width: 46%">
-          <span class="text-[9px] sm:text-[10px] font-semibold text-slate-600 whitespace-nowrap">${d.exp > 0 ? escapeHtml(val(d.exp)) : ''}</span>
+          <span class="text-[11px] font-semibold text-slate-600 whitespace-nowrap">${d.exp > 0 ? escapeHtml(val(d.exp)) : ''}</span>
           <div class="w-full max-w-[14px] rounded-t bg-slate-500 transition-all duration-500" style="height: ${(d.exp / max) * 80}%"></div>
         </div>
       </div>
       <span class="text-[11px] ${d.k === ui.viewMonth ? 'text-secondary font-bold' : 'text-on-surface-variant'}">${escapeHtml(shortMonthLabel(d.k))}</span>
       <span class="text-[11px] font-bold ${net < 0 ? 'text-error' : 'text-secondary'}">${escapeHtml(netTxt)}</span>
-      <span class="text-[9px] text-outline leading-none h-2.5">${d.st ? MONTH_STATUS_LABEL[d.st] : ''}</span>
+      <span class="text-[11px] text-outline leading-none h-2.5">${d.st ? MONTH_STATUS_LABEL[d.st] : ''}</span>
     </div>`;
   }).join('');
 }
 
-function renderTopConcepts(gastos, totalSpent) {
-  const container = document.getElementById('statTopConcepts');
-  if (!container) return;
-  const byConcept = {};
-  gastos.forEach(g => {
-    const k = g.concepto || g.subcategoria || 'Sin concepto';
-    byConcept[k] = byConcept[k] || { amt: 0, n: 0, macro: g.macroCategoria };
-    byConcept[k].amt += itemCOP(g);
-    byConcept[k].n += 1;
-  });
-  const top = Object.entries(byConcept).sort((a, b) => b[1].amt - a[1].amt).slice(0, 5);
-
-  container.innerHTML = top.length === 0
-    ? `<p class="text-body-sm text-on-surface-variant text-center py-2">Sin datos en este periodo.</p>`
-    : top.map(([name, v], i) => `
-      <div class="space-y-1">
-        <div class="flex items-center justify-between gap-2 text-body-sm">
-          <span class="text-on-surface font-medium truncate">${i + 1}. ${escapeHtml(shortConcept(name))}</span>
-          <span class="text-on-surface font-semibold shrink-0">${state.formatMoney(v.amt)}</span>
-        </div>
-        <div class="flex items-center">
-          <div class="flex-1 h-1.5 rounded-full bg-surface-container-high overflow-hidden">
-            <div class="h-full rounded-full" style="width: ${(v.amt / totalSpent) * 100}%; background-color: ${macroConf(v.macro).color}"></div>
-          </div>
-        </div>
-      </div>
-    `).join('');
-}
 
 // --------------------------------------------------------
 // Notificaciones (calculadas sobre el mes en curso)
@@ -4677,6 +4653,9 @@ function formRate() {
 }
 
 function renderFormRecurrence() {
+  // Fecha en palabras junto al selector (el selector la muestra con el formato del teléfono)
+  const dv = document.getElementById('regDateInput')?.value;
+  setText('regDateFriendly', isIsoDate(dv) ? dayLabel(dv) : '');
   const box = document.getElementById('regRecurrenceBox');
   const linked = document.getElementById('regRecurrenceLinked');
   const options = document.getElementById('regRecurrenteOptions');

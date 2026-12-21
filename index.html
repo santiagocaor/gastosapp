@@ -17,10 +17,10 @@
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg"/>
   <link rel="apple-touch-icon" href="assets/icon-192.png"/>
 
-  <!-- Google Fonts: Manrope, JetBrains Mono, Material Symbols Outlined -->
+  <!-- Google Fonts: Manrope, Material Symbols Outlined -->
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet"/>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=block" rel="stylesheet"/>
 
   <!-- Tailwind CSS CDN -->
@@ -102,13 +102,13 @@
             "label-md": ["Manrope", "sans-serif"],
             "display-lg": ["Manrope", "sans-serif"],
             "label-lg": ["Manrope", "sans-serif"],
-            "data-metric": ["JetBrains Mono", "monospace"],
+            "data-metric": ["Manrope", "sans-serif"],
             "headline-sm": ["Manrope", "sans-serif"],
             "body-md": ["Manrope", "sans-serif"],
             "body-sm": ["Manrope", "sans-serif"],
             "display-lg-mobile": ["Manrope", "sans-serif"],
             "body-lg": ["Manrope", "sans-serif"],
-            "data-sm": ["JetBrains Mono", "monospace"],
+            "data-sm": ["Manrope", "sans-serif"],
             "headline-lg": ["Manrope", "sans-serif"],
             "headline-md": ["Manrope", "sans-serif"]
           },
@@ -275,6 +275,32 @@
           </button>
         </div>
 
+        <!-- Recurrentes por confirmar -->
+        <div id="recurringCard" class="hidden rounded-xl bg-secondary-container/30 border border-secondary/20 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-label-lg font-bold text-on-surface flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[20px] text-secondary">event_repeat</span>
+              Recurrentes por confirmar
+              <span id="recurringCount" class="px-1.5 rounded-full bg-secondary text-on-secondary text-[11px]">0</span>
+            </h2>
+            <button type="button" data-action="open-recurring" class="text-label-md text-secondary font-semibold hover:underline">Administrar</button>
+          </div>
+          <div id="recurringProposals" class="space-y-1.5"></div>
+        </div>
+
+        <!-- Movimientos del mes -->
+        <div class="space-y-space-sm pb-space-sm">
+          <div class="flex items-center justify-between gap-2">
+            <h2 id="movementsTitle" class="text-headline-sm text-on-surface truncate">Últimos movimientos</h2>
+            <button id="toggleMovementsBtn" data-action="goto" data-view="movimientos" class="text-label-md text-secondary font-semibold hover:underline shrink-0" type="button">Ver todos</button>
+          </div>
+          <p data-edit-hint class="text-[11px] text-outline -mt-1">Toca un movimiento para editarlo.</p>
+
+          <div id="recentTransactionsList" class="space-y-2"></div>
+        </div>
+
+        <!-- Herramientas (al final: se usan poco; la tasa también se ve al registrar) -->
+        <h2 class="text-label-lg font-bold text-on-surface-variant pt-2">Herramientas</h2>
         <!-- Conversor de Divisas en Tiempo Real (COP ⇄ CAD) -->
         <div class="bg-surface-container-lowest rounded-2xl px-4 py-3 shadow-xs border border-slate-200/90 space-y-3">
           <div class="flex items-center justify-between gap-2">
@@ -396,30 +422,6 @@
           </div>
         </div>
 
-        <!-- Recurrentes por confirmar -->
-        <div id="recurringCard" class="hidden rounded-xl bg-secondary-container/30 border border-secondary/20 p-3 space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="text-label-lg font-bold text-on-surface flex items-center gap-1.5">
-              <span class="material-symbols-outlined text-[20px] text-secondary">event_repeat</span>
-              Recurrentes por confirmar
-              <span id="recurringCount" class="px-1.5 rounded-full bg-secondary text-on-secondary text-[11px]">0</span>
-            </h2>
-            <button type="button" data-action="open-recurring" class="text-label-md text-secondary font-semibold hover:underline">Administrar</button>
-          </div>
-          <div id="recurringProposals" class="space-y-1.5"></div>
-        </div>
-
-        <!-- Movimientos del mes -->
-        <div class="space-y-space-sm pb-space-sm">
-          <div class="flex items-center justify-between gap-2">
-            <h2 id="movementsTitle" class="text-headline-sm text-on-surface truncate">Últimos movimientos</h2>
-            <button id="toggleMovementsBtn" data-action="goto" data-view="movimientos" class="text-label-md text-secondary font-semibold hover:underline shrink-0" type="button">Ver todos</button>
-          </div>
-          <p data-edit-hint class="text-[11px] text-outline -mt-1">Toca un movimiento para editarlo.</p>
-
-          <div id="recentTransactionsList" class="space-y-2"></div>
-        </div>
-
       </section>
 
       <!-- ============================================== -->
@@ -433,7 +435,10 @@
             <span class="material-symbols-outlined text-[18px]">edit</span>
             Editando un registro existente
           </span>
-          <button type="button" data-action="cancel-edit" class="text-label-md font-semibold hover:underline">Cancelar</button>
+          <span class="flex items-center gap-3">
+            <button type="button" data-action="delete-editing" class="inline-flex items-center gap-0.5 text-label-md font-semibold text-error hover:underline"><span class="material-symbols-outlined text-[18px]">delete</span>Eliminar</button>
+            <button type="button" data-action="cancel-edit" class="text-label-md font-semibold hover:underline">Cancelar</button>
+          </span>
         </div>
 
         <!-- Type Segmented Control -->
@@ -479,7 +484,10 @@
             <span class="material-symbols-outlined text-[18px] text-secondary">event</span>
             Fecha
           </label>
-          <input id="regDateInput" type="date" class="h-10 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200 outline-none focus:ring-2 focus:ring-secondary"/>
+          <span class="flex items-center gap-2">
+            <span id="regDateFriendly" class="text-body-sm font-semibold text-secondary first-letter:uppercase"></span>
+            <input id="regDateInput" type="date" class="h-10 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200 outline-none focus:ring-2 focus:ring-secondary"/>
+          </span>
         </div>
 
         <!-- SECCIÓN DINÁMICA: GASTOS (Macro-categoría -> Subcategoría -> Concepto) -->
@@ -635,6 +643,19 @@
           </div>
         </div>
 
+        <!-- Presupuesto vs. gasto de los conceptos con límite -->
+        <div id="statBudgetCard" class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-secondary text-[22px]">fact_check</span>
+              <h2 class="font-headline-sm text-on-surface truncate">Presupuesto vs. gasto</h2>
+            </div>
+            <span id="statBudgetMonth" class="text-[11px] text-on-surface-variant text-right"></span>
+          </div>
+          <p id="statBudgetSummary" class="text-body-sm text-on-surface-variant"></p>
+          <div id="statBudgetBars" class="flex flex-col gap-space-md"></div>
+        </div>
+
         <!-- Donut por categorías -->
         <div class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-md">
           <div class="flex items-center justify-between gap-2">
@@ -657,19 +678,6 @@
           <p id="donutHint" class="text-[11px] text-outline text-center -mt-2">Toca una categoría para ver sus subcategorías.</p>
 
           <div id="donutLegendContainer" class="flex flex-col gap-space-sm pt-space-xs"></div>
-        </div>
-
-        <!-- Presupuesto vs. gasto de los conceptos con límite -->
-        <div id="statBudgetCard" class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="material-symbols-outlined text-secondary text-[22px]">fact_check</span>
-              <h2 class="font-headline-sm text-on-surface truncate">Presupuesto vs. gasto</h2>
-            </div>
-            <span id="statBudgetMonth" class="text-[11px] text-on-surface-variant text-right"></span>
-          </div>
-          <p id="statBudgetSummary" class="text-body-sm text-on-surface-variant"></p>
-          <div id="statBudgetBars" class="flex flex-col gap-space-md"></div>
         </div>
 
         <!-- Últimos 6 meses -->
@@ -718,15 +726,6 @@
             </details>
           </div>
           <div id="statConceptLine"></div>
-        </div>
-
-        <!-- Top conceptos -->
-        <div class="flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm mb-4">
-          <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-[22px]">leaderboard</span>
-            <h2 class="font-headline-sm text-on-surface">Dónde más gastas</h2>
-          </div>
-          <div id="statTopConcepts" class="flex flex-col gap-2.5"></div>
         </div>
 
       </section>
@@ -908,28 +907,28 @@
       <div class="flex items-center justify-around h-16 px-1 max-w-md mx-auto">
         <a aria-current="page" class="flex flex-col items-center justify-center flex-1 min-w-0 min-h-[44px] gap-0.5 transition-colors text-secondary font-semibold" data-path="inicio" href="#">
           <span class="material-symbols-outlined text-[24px]">home</span>
-          <span class="text-[10px] leading-tight tracking-tight whitespace-nowrap">Inicio</span>
+          <span class="text-[11px] leading-tight tracking-tight whitespace-nowrap">Inicio</span>
         </a>
 
         <a class="flex flex-col items-center justify-center flex-1 min-w-0 min-h-[44px] gap-0.5 text-on-surface-variant hover:text-on-surface transition-colors" data-path="estadisticas" href="#">
           <span class="material-symbols-outlined text-[24px]">bar_chart</span>
-          <span class="text-[10px] leading-tight tracking-tight whitespace-nowrap">Estadísticas</span>
+          <span class="text-[11px] leading-tight tracking-tight whitespace-nowrap">Estadísticas</span>
         </a>
 
         <a class="flex flex-col items-center justify-center flex-1 min-w-0 min-h-[44px] gap-0.5 text-on-surface-variant hover:text-on-surface transition-colors" data-path="movimientos" href="#">
           <span class="material-symbols-outlined text-[24px]">receipt_long</span>
-          <span class="text-[10px] leading-tight tracking-tight whitespace-nowrap">Movimientos</span>
+          <span class="text-[11px] leading-tight tracking-tight whitespace-nowrap">Movimientos</span>
         </a>
 
         <a class="relative flex flex-col items-center justify-center flex-1 min-w-0 min-h-[44px] gap-0.5 text-on-surface-variant hover:text-on-surface transition-colors" data-path="cuentas" href="#">
           <span id="navCuentasDot" class="hidden absolute top-0.5 left-1/2 ml-2 w-2.5 h-2.5 rounded-full bg-error ring-2 ring-surface-container-lowest" aria-label="Hay una diferencia en las cuentas"></span>
           <span class="material-symbols-outlined text-[24px]">credit_card</span>
-          <span class="text-[10px] leading-tight tracking-tight whitespace-nowrap">Cuentas</span>
+          <span class="text-[11px] leading-tight tracking-tight whitespace-nowrap">Cuentas</span>
         </a>
 
         <a class="flex flex-col items-center justify-center flex-1 min-w-0 min-h-[44px] gap-0.5 text-on-surface-variant hover:text-on-surface transition-colors" data-path="presupuestos" href="#">
           <span class="material-symbols-outlined text-[24px]">account_balance_wallet</span>
-          <span class="text-[10px] leading-tight tracking-tight whitespace-nowrap">Presupuesto</span>
+          <span class="text-[11px] leading-tight tracking-tight whitespace-nowrap">Presupuesto</span>
         </a>
       </div>
     </nav>

@@ -12,8 +12,8 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - **Saldo en cuentas** (con modo privacidad) como número principal: el mismo de la pestaña Cuentas, en CAD (débito y efectivo menos la deuda de las tarjetas); al tocarlo se abre Cuentas. Debajo, la barra del presupuesto del mes y, en *Detalle* (plegable), el resultado del mes, ingresos, gastos y tasa de ahorro.
   - Selector de mes para revisar meses anteriores. Movimientos, Estadísticas y Presupuesto tienen el mismo selector arriba (‹ Noviembre 2026 ›) y comparten el mes: cambiarlo en una pantalla lo cambia en todas; tocar el nombre vuelve al mes actual.
   - Barra de presupuesto global con lo que queda y los días restantes del mes.
-  - Recurrentes por confirmar, conversor de divisas plegable y los últimos 5 movimientos.
-  - **Impuestos Quebec** (plegable, como el conversor): escribe el precio en CAD y calcula TPS/GST 5 % (federal) + TVQ/QST 9,975 % (provincial) y el total, con un botón para copiarlo.
+  - Recurrentes por confirmar y los últimos 5 movimientos (por día). Al final, en **Herramientas**, el conversor de divisas plegable.
+  - **Impuestos Quebec** (en Herramientas, plegable, como el conversor): escribe el precio en CAD y calcula TPS/GST 5 % (federal) + TVQ/QST 9,975 % (provincial) y el total, con un botón para copiarlo.
 - ➕ **Registrar** (desde los botones *Añadir Gasto* y *Añadir Ingreso* de Inicio)
   - Gastos por macro-categoría → subcategoría → concepto (Necesidades, Deseos, Deudas, Ahorros, Inversiones).
   - Ingresos por tipo → concepto.
@@ -46,17 +46,17 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - Periodos: semana, mes, año y todo el historial. Las flechas ‹ › mueven el periodo elegido (semana anterior, mes anterior, año anterior).
   - Gasto total con la comparación contra el periodo anterior (por ejemplo «↓ 9% vs. noviembre»), ingresos, ahorro neto y promedio por día.
   - **En qué se va el dinero**: donut por macro-categoría; al tocar una se ve el reparto por subcategoría, y al tocar una subcategoría, por concepto. La flecha vuelve un nivel atrás.
+  - Orden: resumen del periodo, **Presupuesto vs. gasto**, donut, barras por mes y Evolución. Si gastas más que en el periodo anterior, la comparación sale en ámbar (el rojo queda para «excedido»).
   - **Presupuesto vs. gasto**: arriba, lo gastado en total y cuánto fue en conceptos con límite y sin límite. Debajo, cuatro acordeones: **Excedidos** (con cuánto te pasaste; abierto al entrar), **Les falta** (van bien o cerca del tope, con lo que queda), **Completos** (justo el límite) y **Sin límite** (conceptos con gastos pero sin límite, de mayor a menor, con lo que gastas en promedio). En *Sin límite*, **Poner límite** propone ese promedio (en Mes, los 3 meses anteriores; en Año, el promedio mensual del año); si la macro-categoría usa un límite general, avisa que pasará a sumar los límites de sus conceptos. Si no hay excedidos se abre *Les falta*, y si no hay ningún límite, *Sin límite*. En *Año* los límites se multiplican por los meses que van del año (con los límites actuales); en *Semana* y *Todo* no aplica, porque los límites son mensuales.
   - **Últimos 6 meses** (o «Desde octubre» mientras no haya 6 meses de datos): barras de ingresos (verde) y gastos (gris) con su valor, y debajo de cada mes lo que quedó (+, verde) o faltó (−, rojo).
   - **Evolución**: una línea por macro-categoría con el gasto de cada mes (máximo 12, desde el primer registro) y el promedio mensual. Al elegir una categoría, la gráfica pasa a sus subcategorías; al elegir además una subcategoría, a sus conceptos. Una lista con casillas elige qué líneas dibujar (quedan marcadas las 3 con más gasto). Las líneas son rectas; el tramo que llega a un mes incompleto va punteado y su punto, hueco: el mes en curso («en curso») y el primer mes con datos si se empezó a registrar después del día 3 («parcial»). El promedio solo cuenta los meses completos.
-  - **Dónde más gastas**: top 5 de conceptos del periodo.
   - El seguimiento de límites está en la pestaña Presupuesto.
 - 🧾 **Movimientos**
   - Todo el historial con buscador (concepto, nota o categoría, sin importar tildes).
   - **Filtros** plegados tras un botón: tipo (gastos/ingresos), periodo (mes elegido o todo), categoría o **cuenta**, medio de pago y **concepto** (se ajusta a la categoría elegida). Los filtros activos se ven como etiquetas que se quitan con ✕.
   - Resumen de lo filtrado: «Ingresos +X · Gastos Y».
   - Agrupado por mes («Te quedaron» o «Te faltaron» X) y, dentro, **por día** («Hoy», «Ayer», «sáb 19 dic») con lo gastado ese día. Filas compactas: el título es la **nota** si la hay (si no, el concepto); debajo, el concepto o la subcategoría y la **cuenta** con el color de su banco (WS, Nu, RBC…). Cada fila tiene un ícono según su concepto o subcategoría (regalo, ropa, comida…) con el color de su macro-categoría. Los gastos van sin signo y los ingresos en verde con «+».
-  - Las **transferencias** entre cuentas y los **ajustes de saldo** aparecen en *Todos* y al filtrar por una de sus cuentas (cuenta → cuenta); no suman en ingresos ni gastos y se borran con la papelera.
+  - Las **transferencias** entre cuentas y los **ajustes de saldo** aparecen en *Todos* y al filtrar por una de sus cuentas (cuenta → cuenta); no suman en ingresos ni gastos y se borran con la papelera. Los gastos e ingresos se borran desde su edición (tócalo → *Eliminar*).
   - La ayuda «Toca un movimiento para editarlo» desaparece después de editar uno por primera vez. Inicio muestra los últimos movimientos con el mismo diseño.
 - 💰 **Presupuesto**
   - Límites mensuales editables en línea por macro-categoría, estado de cada uno y proyección de cierre de mes.
