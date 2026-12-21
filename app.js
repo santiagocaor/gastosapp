@@ -398,7 +398,7 @@ function shortConcept(c) {
 const MACRO_STYLES = {
   "Necesidades": { icon: "health_and_safety", color: "#006c49" },
   "Deseos": { icon: "celebration", color: "#4edea3" },
-  "Deudas": { icon: "credit_card", color: "#ba1a1a" },
+  "Deudas": { icon: "credit_card", color: "#7c3aed" }, // violeta: el rojo en la app significa «excedido»
   "Ahorros": { icon: "savings", color: "#004f35" },
   "Inversiones": { icon: "trending_up", color: "#1d4ed8" }
 };
@@ -2783,9 +2783,6 @@ function conceptsBlock(macro, subs, conceptSpent = {}, trend = null, forceOpen =
     const subFuera = subTotal - subSpent;
     const subLevel = budgetLevel(subSpent, subLimit);
     // Mes anterior, con la misma cuenta que se muestra (lo que tiene límite, o todo si no hay límites)
-    // Mes anterior: todo lo gastado en la subcategoría, como el total que se muestra
-    const subPrev = trend ? Object.keys(trend.prevConcept).filter(k => k.startsWith(prefix)).reduce((a, k) => a + trend.prevConcept[k], 0) : 0;
-    const subTrend = trend ? budgetTrendHtml(subTotal, subPrev, trend) : '';
     const open = forceOpen || ui.openSubs.has(subKey(macro, sub));
     const head = `<span class="text-[11px] text-on-surface-variant shrink-0 text-right">Gastaste <b class="text-on-surface">${state.formatMoney(subTotal)}</b></span>`;
     return `
@@ -2794,15 +2791,11 @@ function conceptsBlock(macro, subs, conceptSpent = {}, trend = null, forceOpen =
         <span class="flex items-center gap-0.5 min-w-0">
           <span class="material-symbols-outlined text-[18px] text-on-surface-variant shrink-0 transition-transform duration-200 ${open ? 'rotate-90' : ''}">chevron_right</span>
           <span class="text-body-md font-semibold text-on-surface truncate">${escapeHtml(sub)}</span>
-          <span class="text-[11px] text-outline shrink-0">· ${list.length} ${list.length === 1 ? 'concepto' : 'conceptos'}</span>
         </span>
         ${head}
       </button>
       ${subLimit > 0 ? `
-        ${budgetBarHtml(subSpent, subLimit, subLevel)}
-        <p class="text-[11px] text-on-surface-variant">Con límite: <b class="${BUDGET_TEXT[subLevel]}">${state.formatMoney(subSpent)}</b> de ${state.formatMoney(subLimit)} → <span class="${REMAIN_TEXT[subLevel]}">${budgetRemainShort(subLevel, subSpent, subLimit)}</span></p>
-        ${subFuera > 0 ? `<p class="text-[11px] text-on-surface-variant">Sin límite: ${state.formatMoney(subFuera)} (no cuenta en la barra)</p>` : ''}` : ''}
-      ${subTrend ? `<p class="text-[11px]">${subTrend}</p>` : ''}
+        <div title="Con límite: ${escapeHtml(state.formatMoney(subSpent))} de ${escapeHtml(state.formatMoney(subLimit))} · ${escapeHtml(budgetRemainShort(subLevel, subSpent, subLimit))}${subFuera > 0 ? ` · sin límite: ${escapeHtml(state.formatMoney(subFuera))}` : ''}">${budgetBarHtml(subSpent, subLimit, subLevel)}</div>` : ''}
       <div class="${open ? '' : 'hidden'} space-y-1.5">
       ${list.map(c => {
         const attrs = `data-macro="${m}" data-sub="${escapeHtml(sub)}" data-concepto="${escapeHtml(c)}"`;
@@ -3397,7 +3390,6 @@ function budgetLevel(spent, limit) {
 }
 const BUDGET_BAR = { ok: 'bg-secondary', near: 'bg-amber-500', full: 'bg-emerald-400', over: 'bg-error', none: 'bg-secondary' };
 const BUDGET_TEXT = { ok: 'text-on-surface-variant', near: 'text-amber-700 font-semibold', full: 'text-primary font-semibold', over: 'text-error font-semibold', none: 'text-on-surface-variant' };
-const REMAIN_TEXT = { ok: 'text-secondary', near: 'text-amber-700', full: 'text-primary', over: 'text-error', none: 'text-on-surface-variant' };
 function budgetRemainShort(level, spent, limit) {
   if (level === 'over') return `te pasaste ${state.formatMoney(spent - limit)}`;
   if (level === 'full') return '✓ justo el límite';
@@ -3812,6 +3804,28 @@ function firstDataMonth() {
   return fechas.length ? fechas.reduce((a, b) => (a < b ? a : b)) : ui.viewMonth;
 }
 
+// Un mes no está completo si es el mes en curso, o si es el primero con datos y empezó a registrarse
+// después del día 3, o no tiene gastos (p. ej. se empezó a usar la app el 30 de octubre). Sirve para no sacar
+// conclusiones (ni promedios) de meses a medias.
+function monthStatus(k) {
+  if (k === currentMonthKey()) return 'current';
+  if (k === firstDataMonth()) {
+    // Se mira el primer gasto: los ingresos (p. ej. un sueldo del día 1) no dicen si ya se registraba todo
+    const first = state.data.gastos.map(x => x.fecha || '').filter(f => f.startsWith(k)).sort()[0];
+    if (!first || Number(first.slice(8, 10)) > 3) return 'partial';
+  }
+  return '';
+}
+const MONTH_STATUS_LABEL = { current: 'en curso', partial: 'parcial' };
+// Promedio mensual solo de los meses completos de la lista
+function completeMonthsAvg(keys, totalOf) {
+  const full = keys.filter(k => !monthStatus(k));
+  return full.length ? { avg: full.reduce((a, k) => a + totalOf(k), 0) / full.length, n: full.length } : null;
+}
+function avgLabel(a) {
+  return a ? `Prom. ${state.formatMoney(a.avg, { compact: true })}/mes · ${a.n} ${a.n === 1 ? 'mes completo' : 'meses completos'}` : 'Aún no hay un mes completo para promediar';
+}
+
 // Hasta `n` meses que terminan en el mes visto, sin pasar de atrás del primer registro
 function monthsWindow(n) {
   const first = firstDataMonth();
@@ -3827,7 +3841,7 @@ function shortNum(v) {
   return a >= 1e6 ? f(v / 1e6, 'M') : a >= 1e3 ? f(v / 1e3, 'k') : a >= 100 ? String(Math.round(v)) : f(v, '');
 }
 
-// Gráfica de líneas suaves con eje Y, valores sobre los puntos y leyenda. series: [{ m: nombre, color, vals[] }]
+// Gráfica de líneas con eje Y, valores sobre los puntos y leyenda. series: [{ m: nombre, color, vals[] }]
 function lineChartHtml(keys, series, aria) {
   // Los montos internos están en COP: la gráfica (eje y etiquetas) se dibuja en la moneda que se muestra, igual que el resto de la app
   series = series.map(x => ({ ...x, cop: x.vals, vals: x.vals.map(toDisplay) }));
@@ -3839,24 +3853,19 @@ function lineChartHtml(keys, series, aria) {
   const ticks = Array.from({ length: Math.round(max / step) + 1 }, (_, i) => i * step);
 
   const n = keys.length;
-  const left = 38, right = 14, top = 30, bottom = 46;
+  const left = 38, right = 14, top = 30, bottom = 40;
   const slot = 46, W = left + right + Math.max(n * slot, 230), H = 210;
   const pw = W - left - right, base = H - bottom, ph = base - top;
   const xs = keys.map((_, i) => left + (i + 0.5) * (pw / n));
   const yOf = v => base - (v / max) * ph;
 
-  // Curva suave (Catmull-Rom → Bézier) sin salirse del área de la gráfica
-  const clampY = y => Math.max(top, Math.min(base, y));
-  const smooth = vals => {
-    const pts = vals.map((v, i) => ({ x: xs[i], y: yOf(v) }));
-    let d = `M${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
-      const c1y = clampY(p1.y + (p2.y - p0.y) / 6), c2y = clampY(p2.y - (p3.y - p1.y) / 6);
-      d += ` C${(p1.x + (p2.x - p1.x) / 3).toFixed(1)} ${c1y.toFixed(1)} ${(p2.x - (p2.x - p1.x) / 3).toFixed(1)} ${c2y.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
-    }
-    return d;
-  };
+  // Líneas rectas: con pocos meses, una curva sugeriría montos que no existen entre un mes y otro.
+  // El tramo que llega a un mes incompleto (en curso o parcial) va punteado.
+  const status = keys.map(monthStatus);
+  const segs = vals => vals.slice(0, -1).map((v, i) => {
+    const dashed = status[i] || status[i + 1];
+    return `<line x1="${xs[i].toFixed(1)}" y1="${yOf(v).toFixed(1)}" x2="${xs[i + 1].toFixed(1)}" y2="${yOf(vals[i + 1]).toFixed(1)}" stroke-width="3" stroke-linecap="round"${dashed ? ' stroke-dasharray="2 6" stroke-opacity="0.75"' : ''}/>`;
+  }).join('');
 
   const grid = ticks.map(t => {
     const y = yOf(t);
@@ -3865,16 +3874,26 @@ function lineChartHtml(keys, series, aria) {
   }).join('');
   const xLabels = keys.map((k, i) => {
     const cur = k === ui.viewMonth;
-    return `<text transform="translate(${xs[i].toFixed(1)} ${base + 14}) rotate(-25)" text-anchor="end" font-size="11" ${cur ? 'font-weight="700" fill="#1b6d24"' : 'fill="#6b7280"'}>${escapeHtml(shortMonthLabel(k))} ${k.slice(0, 4)}</text>`;
+    const yr = i === 0 || k.endsWith('-01') ? ` ${k.slice(2, 4)}` : '';
+    const st = status[i] ? `<text x="${xs[i].toFixed(1)}" y="${base + 30}" text-anchor="middle" font-size="9" fill="#9ca3af">${MONTH_STATUS_LABEL[status[i]]}</text>` : '';
+    return `<text x="${xs[i].toFixed(1)}" y="${base + 17}" text-anchor="middle" font-size="11" ${cur ? 'font-weight="700" fill="#1b6d24"' : 'fill="#6b7280"'}>${escapeHtml(shortMonthLabel(k))}${yr}</text>${st}`;
   }).join('');
   const lines = series.map(x => {
-    const dots = x.vals.map((v, i) => `<g><title>${escapeHtml(x.m)} · ${escapeHtml(monthLabel(keys[i], true))}: ${escapeHtml(state.formatMoney(x.cop[i]))}</title>
-      <circle cx="${xs[i].toFixed(1)}" cy="${yOf(v).toFixed(1)}" r="5" fill="${x.color}" stroke="#fff" stroke-width="1.5"/></g>`).join('');
-    return `<path d="${smooth(x.vals)}" fill="none" stroke="${x.color}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>${dots}`;
+    const dots = x.vals.map((v, i) => `<g><title>${escapeHtml(x.m)} · ${escapeHtml(monthLabel(keys[i], true))}${status[i] ? ` (${MONTH_STATUS_LABEL[status[i]]})` : ''}: ${escapeHtml(state.formatMoney(x.cop[i]))}</title>
+      <circle cx="${xs[i].toFixed(1)}" cy="${yOf(v).toFixed(1)}" r="4.5" fill="${status[i] ? '#fff' : x.color}" stroke="${x.color}" stroke-width="2"/></g>`).join('');
+    return `<g stroke="${x.color}">${segs(x.vals)}</g>${dots}`;
   }).join('');
-  // Valores encima de los puntos (después de las líneas para que queden visibles)
-  const labels = series.map(x => x.vals.map((v, i) => v > 0
-    ? `<text x="${xs[i].toFixed(1)}" y="${(yOf(v) - 9).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="${x.color}" stroke="#fff" stroke-width="3" paint-order="stroke">${escapeHtml(shortNum(v))}</text>` : '').join('')).join('');
+  // Valores encima de los puntos; si dos quedan muy juntos en el mismo mes, el de abajo pasa debajo de su punto
+  const labelPos = series.map(x => x.vals.map(v => yOf(v) - 9));
+  keys.forEach((_, i) => {
+    const order = series.map((x, si) => si).filter(si => series[si].vals[i] > 0).sort((a, b) => labelPos[a][i] - labelPos[b][i]);
+    for (let t = 1; t < order.length; t++) {
+      const prev = order[t - 1], cur = order[t];
+      if (labelPos[cur][i] - labelPos[prev][i] < 13) labelPos[cur][i] = Math.min(base - 2, yOf(series[cur].vals[i]) + 17);
+    }
+  });
+  const labels = series.map((x, si) => x.vals.map((v, i) => v > 0
+    ? `<text x="${xs[i].toFixed(1)}" y="${labelPos[si][i].toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="${x.color}" stroke="#fff" stroke-width="3" paint-order="stroke">${escapeHtml(shortNum(v))}</text>` : '').join('')).join('');
 
   const legend = series.map(x => `
     <span class="flex items-center gap-1.5 text-[12px] text-on-surface-variant">
@@ -3882,7 +3901,8 @@ function lineChartHtml(keys, series, aria) {
     </span>`).join('');
   return `<div class="overflow-x-auto"><svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" style="min-width: ${Math.min(W, 300)}px" role="img" aria-label="${escapeHtml(aria)}">
     ${grid}${lines}${labels}${xLabels}</svg></div>
-    <div class="flex flex-wrap justify-center gap-x-4 gap-y-1 pt-1">${legend}</div>`;
+    <div class="flex flex-wrap justify-center gap-x-4 gap-y-1 pt-1">${legend}</div>
+    ${status.some(Boolean) ? `<p class="text-[11px] text-outline text-center pt-1">Línea punteada y punto hueco: mes incompleto (${[...new Set(status.filter(Boolean))].map(x => MONTH_STATUS_LABEL[x]).join(' o ')}); no se compara ni entra en el promedio.</p>` : ''}`;
 }
 
 // Evolución por concepto: se elige la macro-categoría y qué conceptos dibujar
@@ -3930,7 +3950,7 @@ function renderConceptTrend() {
       m, color: macroConf(m).color,
       vals: keys.map(k => sumValor(gastos.filter(g => g.macroCategoria === m && g.fecha && g.fecha.slice(0, 7) === k)))
     }));
-    setText('statSpendAvg', `Prom. ${state.formatMoney(sumValor(gastos) / keys.length, { compact: true })}/mes`);
+    setText('statSpendAvg', avgLabel(completeMonthsAvg(keys, k => sumValor(gastos.filter(g => (g.fecha || '').startsWith(k))))));
     chart.innerHTML = lineChartHtml(keys, series, 'Evolución de gastos por mes y categoría');
     return;
   }
@@ -3985,7 +4005,7 @@ function renderConceptTrend() {
   const allBtn = document.getElementById('statConceptAll');
   if (allBtn) allBtn.textContent = nPicked === concepts.length ? (bySub ? 'Ninguna' : 'Ninguno') : (bySub ? 'Todas' : 'Todos');
 
-  setText('statSpendAvg', `Prom. ${state.formatMoney(sumValor(scope) / keys.length, { compact: true })}/mes`);
+  setText('statSpendAvg', avgLabel(completeMonthsAvg(keys, k => sumValor(scope.filter(g => (g.fecha || '').startsWith(k))))));
   const series = concepts.filter(c => conceptTrend.picked.has(c)).map(c => ({
     m: bySub ? c : shortConcept(c),
     color: colorOf(c),
@@ -4023,30 +4043,37 @@ function initConceptTrend() {
   });
 }
 
-// Ingresos vs gastos de hasta 6 meses que terminan en el mes seleccionado (desde el primer registro)
+// Ingresos vs gastos de hasta 6 meses que terminan en el mes seleccionado (desde el primer registro),
+// con lo que quedó (o faltó) cada mes
 function renderMonthlyBars() {
   const container = document.getElementById('statMonthlyBars');
   if (!container) return;
   const months = monthsWindow(6);
-  const data = months.map(k => ({ k, inc: state.getIngresosMes(k), exp: state.getGastosMes(k) }));
+  setText('statBarsTitle', months.length >= 6 ? 'Últimos 6 meses' : `Desde ${monthLabel(months[0]).toLowerCase()}`);
+  const data = months.map(k => ({ k, inc: state.getIngresosMes(k), exp: state.getGastosMes(k), st: monthStatus(k) }));
   const max = Math.max(1, ...data.map(d => Math.max(d.inc, d.exp)));
 
   const val = cop => shortNum(toDisplay(cop));
-  container.innerHTML = data.map(d => `
-    <div class="flex-1 flex flex-col items-center gap-1 min-w-0" title="${escapeHtml(monthLabel(d.k, true))}: ingresos ${state.formatMoney(d.inc)}, gastos ${state.formatMoney(d.exp)}">
+  container.innerHTML = data.map(d => {
+    const net = d.inc - d.exp;
+    const netTxt = (d.inc > 0 || d.exp > 0) ? `${net < 0 ? '−' : '+'}${val(Math.abs(net))}` : '';
+    return `
+    <div class="flex-1 flex flex-col items-center gap-0.5 min-w-0" title="${escapeHtml(monthLabel(d.k, true))}${d.st ? ` (${MONTH_STATUS_LABEL[d.st]})` : ''}: ingresos ${state.formatMoney(d.inc)}, gastos ${state.formatMoney(d.exp)}, ${net < 0 ? 'faltaron' : 'quedaron'} ${state.formatMoney(Math.abs(net))}">
       <div class="w-full h-32 flex items-end justify-center gap-1">
         <div class="flex flex-col items-center justify-end h-full min-w-0" style="width: 46%">
           <span class="text-[9px] sm:text-[10px] font-semibold text-secondary whitespace-nowrap">${d.inc > 0 ? escapeHtml(val(d.inc)) : ''}</span>
           <div class="w-full max-w-[14px] rounded-t bg-secondary-fixed-dim transition-all duration-500" style="height: ${(d.inc / max) * 80}%"></div>
         </div>
         <div class="flex flex-col items-center justify-end h-full min-w-0" style="width: 46%">
-          <span class="text-[9px] sm:text-[10px] font-semibold text-primary whitespace-nowrap">${d.exp > 0 ? escapeHtml(val(d.exp)) : ''}</span>
-          <div class="w-full max-w-[14px] rounded-t bg-primary transition-all duration-500" style="height: ${(d.exp / max) * 80}%"></div>
+          <span class="text-[9px] sm:text-[10px] font-semibold text-slate-600 whitespace-nowrap">${d.exp > 0 ? escapeHtml(val(d.exp)) : ''}</span>
+          <div class="w-full max-w-[14px] rounded-t bg-slate-500 transition-all duration-500" style="height: ${(d.exp / max) * 80}%"></div>
         </div>
       </div>
       <span class="text-[11px] ${d.k === ui.viewMonth ? 'text-secondary font-bold' : 'text-on-surface-variant'}">${escapeHtml(shortMonthLabel(d.k))}</span>
-    </div>
-  `).join('');
+      <span class="text-[11px] font-bold ${net < 0 ? 'text-error' : 'text-secondary'}">${escapeHtml(netTxt)}</span>
+      <span class="text-[9px] text-outline leading-none h-2.5">${d.st ? MONTH_STATUS_LABEL[d.st] : ''}</span>
+    </div>`;
+  }).join('');
 }
 
 function renderTopConcepts(gastos, totalSpent) {
