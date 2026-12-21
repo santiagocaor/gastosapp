@@ -86,9 +86,10 @@ La sincronización es **en ambos sentidos**: lo que crees, edites o borres en la
 2. **Guarda una copia de tu script actual** (por si acaso) y reemplaza el contenido de `Code.gs` por [`apps-script/Code.gs`](apps-script/Code.gs).
 3. Si tus pestañas no se llaman `Registro de Gastos`, `Registro de Ingresos`, `BDGastos` y `BDIngresos`, ajusta `CONFIG.SHEETS` y `CONFIG.CATALOG` al inicio del archivo.
 4. Publica: *Implementar* → *Administrar implementaciones* → ✏️ editar la implementación actual → *Versión: nueva versión* → *Implementar*. Así la URL no cambia. (Si es la primera vez: *Nueva implementación* → *Aplicación web*, ejecutar como **tú**, acceso **cualquier usuario**.)
-5. En la app abre **Ajustes** (⚙️), pega la URL y pulsa *Guardar y verificar*. Debe decir “Sincronización completa”.
+5. **Pon una clave (obligatoria desde la v11):** antes de publicar, escribe en `CONFIG.TOKEN` (al inicio de `Code.gs`) un texto largo y difícil de adivinar, por ejemplo 20 letras y números al azar. Sin clave el script no responde, para que nadie que conozca la URL pueda leer ni cambiar tu hoja.
+6. En la app abre **Ajustes** (⚙️), pega la URL, escribe la misma clave en *Clave del script* y pulsa *Guardar y verificar*. Debe decir “Sincronización completa”.
 
-6. **Prepara la hoja (una vez):** recarga la hoja y usa el menú **GastosApp → Preparar hoja para la app**. Sin borrar ni mover datos:
+7. **Prepara la hoja (una vez):** recarga la hoja y usa el menú **GastosApp → Preparar hoja para la app**. Sin borrar ni mover datos:
    - crea las pestañas que falten (Registro de Gastos, Registro de Ingresos, BDGastos, BDIngresos, Presupuestos, Recurrentes) con sus encabezados;
    - agrega al final las columnas que falten (Medio de pago, ID, Moneda, Monto original, Tasa CAD→COP);
    - fija la fila de encabezados y da formato de fecha y número;
@@ -97,7 +98,6 @@ La sincronización es **en ambos sentidos**: lo que crees, edites o borres en la
 
    Se puede ejecutar de nuevo cuando quieras: lo que ya está bien no se toca.
 
-Opcional: pon una clave en `CONFIG.TOKEN` y escríbela en el campo *Clave del script* de la app para que nadie más pueda escribir en tu hoja aunque conozca la URL.
 
 ### Cómo funciona
 
@@ -148,7 +148,7 @@ Opcional: pon una clave en `CONFIG.TOKEN` y escríbela en el campo *Clave del sc
 - El script no elimina nada que tenga gastos en la hoja: la app primero los mueve al destino que elijas.
 - Sin conexión, los cambios quedan en cola y se envían en orden. Con un script anterior a la v10 el catálogo se sigue editando en la hoja.
 
-Acciones del script (`POST`): `ping`, `list` (registros, transferencias, catálogo, presupuestos, recurrentes y cuentas), `catalog`, `addCatalog`, `upsert` (crea o actualiza por `id`; `type` gasto, ingreso o transferencia), `delete`, `renameCatalog`, `deleteCatalog`, `setBudgets`, `upsertRecurring`, `deleteRecurring` y `setAccounts`. El `GET` sin clave devuelve el listado.
+Acciones del script (`POST`): `ping`, `list` (registros, transferencias, catálogo, presupuestos, recurrentes y cuentas), `catalog`, `addCatalog`, `upsert` (crea o actualiza por `id`; `type` gasto, ingreso o transferencia), `delete`, `renameCatalog`, `deleteCatalog`, `setBudgets`, `upsertRecurring`, `deleteRecurring` y `setAccounts`. El `GET` no devuelve datos, y todas las acciones exigen la clave (`token`) desde la v11.
 
 ---
 
