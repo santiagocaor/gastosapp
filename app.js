@@ -1582,7 +1582,8 @@ const ui = {
   statsWeek: 0,        // semanas hacia atrás en Estadísticas → Semana
   statsDonutMacro: '', // macro-categoría abierta en el donut ('' = todas)
   statsDonutSub: '',   // subcategoría abierta dentro de esa macro ('' = ninguna)
-  statsBudgetAll: false, // Presupuesto vs. gasto: mostrar también lo que va bien o está completo
+  statsBudgetOpen: new Set(['over']), // Presupuesto vs. gasto: acordeones abiertos (over / left / full)
+  statsBudgetTouched: false,
   openAcc: new Set(loadBudgetOpen().macros), // macro-categorías desplegadas en Presupuesto (se recuerda)
   openSubs: new Set(loadBudgetOpen().subs),  // subcategorías desplegadas en Presupuesto (clave subKey)
   categorySearch: '',
@@ -1804,8 +1805,14 @@ function initActions() {
         renderStatisticsView();
         break;
       case 'stats-shift': shiftStatsPeriod(Number(d.dir)); break;
-      case 'stats-budget-all':
-        ui.statsBudgetAll = !ui.statsBudgetAll;
+      case 'stats-budget-group':
+        if (!ui.statsBudgetTouched) {
+          ui.statsBudgetTouched = true;
+          // lo que se veía abierto por defecto queda abierto
+          document.querySelectorAll('[data-action="stats-budget-group"][aria-expanded="true"]').forEach(b => ui.statsBudgetOpen.add(b.dataset.group));
+        }
+        if (ui.statsBudgetOpen.has(d.group)) ui.statsBudgetOpen.delete(d.group);
+        else ui.statsBudgetOpen.add(d.group);
         renderStatisticsView();
         break;
       case 'open-reconcile': {
@@ -3576,73 +3583,64 @@ function renderBudgetVsSpent(period, r) {
     setText('statBudgetMonth', `${year} · límite × ${months} ${months === 1 ? 'mes' : 'meses'}`);
   }
   const spentBy = conceptSpentOf(gastos);
-  const categorias = getCategorias();
-  const order = Object.keys(categorias);
   const rows = concepts.map(c => {
     const limit = state.budgetToCOP(c.limite) * months;
     const spent = spentBy[budgetKey(c.macro, c.sub, c.concepto)] || 0;
     return { ...c, limit, spent, level: budgetLevel(spent, limit) };
   });
-  const groups = {};
-  rows.forEach(x => (groups[x.macro] = groups[x.macro] || []).push(x));
-  const macros = Object.keys(groups).sort((a, b) => (order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999));
 
   const totalLimit = rows.reduce((a, x) => a + x.limit, 0);
   const totalSpent = rows.reduce((a, x) => a + x.spent, 0);
-  const count = lvl => rows.filter(x => x.level === lvl).length;
-  const chips = [
-    ['ok', 'vas bien', 'vas bien', 'bg-secondary'], ['near', 'cerca del tope', 'cerca del tope', 'bg-amber-500'],
-    ['full', 'completo', 'completos', BUDGET_BAR.full], ['over', 'excedido', 'excedidos', 'bg-error']
-  ].filter(([l]) => count(l) > 0)
-    .map(([l, one, many, bg]) => `<span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full ${bg}"></span>${count(l)} ${count(l) === 1 ? one : many}</span>`).join('');
-  setSummary(`<span class="block">Gastado <b class="text-on-surface">${moneyShort(totalSpent)}</b> de <b class="text-on-surface">${moneyShort(totalLimit)}</b> en ${rows.length} conceptos con límite</span>
-    <span class="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] mt-1">${chips}</span>`);
+  setSummary(`<span class="block">Gastado <b class="text-on-surface">${moneyShort(totalSpent)}</b> de <b class="text-on-surface">${moneyShort(totalLimit)}</b> en ${rows.length} conceptos con límite</span>`);
 
-  // Primero lo que requiere atención (excedido o cerca del tope); el resto, al tocar «Ver los otros»
-  const needsAttention = x => x.level === 'over' || x.level === 'near';
-  const attention = rows.filter(needsAttention).length;
-  const others = rows.length - attention;
-  const showAll = ui.statsBudgetAll || attention === 0 && others <= 0;
-  const groupHtml = macro => {
-    const all = groups[macro].sort((a, b) => (b.spent / b.limit) - (a.spent / a.limit));
-    const list = showAll ? all : all.filter(needsAttention);
-    if (list.length === 0) return '';
-    const color = categorias[macro]?.color || '#94a3b8';
-    const mLimit = all.reduce((a, x) => a + x.limit, 0);
-    const mSpent = all.reduce((a, x) => a + x.spent, 0);
-    const mLevel = budgetLevel(mSpent, mLimit);
+  // Acordeones por estado: Excedidos (abierto al inicio), Les falta (van bien o cerca del tope) y Completos
+  const row = x => {
+    const pct = Math.round((x.spent / x.limit) * 100);
+    const tag = x.level === 'full' ? '✓' : x.level === 'over' ? `+${moneyShort(x.spent - x.limit)}` : `${pct}%`;
     return `
-      <div class="flex flex-col gap-2.5">
-        <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-1">
-          <span class="flex items-center gap-1.5 min-w-0 text-body-sm font-bold text-on-surface"><span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${color}"></span><span class="truncate">${escapeHtml(macro)}</span></span>
-          <span class="text-[11px] shrink-0 ${BUDGET_TEXT[mLevel]}">${moneyShort(mSpent)} de ${moneyShort(mLimit)}</span>
+      <div class="flex flex-col gap-1" title="${escapeHtml(`${x.macro} · ${x.sub} · ${x.concepto}`)}">
+        <div class="flex items-baseline justify-between gap-2 text-[12px]">
+          <span class="truncate text-on-surface">${escapeHtml(shortConcept(x.concepto))}</span>
+          <span class="shrink-0 whitespace-nowrap text-on-surface-variant"><b class="${BUDGET_TEXT[x.level]}">${moneyShort(x.spent)}</b> de ${moneyShort(x.limit)}</span>
         </div>
-        ${list.map(x => {
-          const pct = Math.round((x.spent / x.limit) * 100);
-          const tag = x.level === 'full' ? '✓' : x.level === 'over' ? `+${moneyShort(x.spent - x.limit)}` : `${pct}%`;
-          return `
-          <div class="flex flex-col gap-1" title="${escapeHtml(`${x.sub} · ${x.concepto}`)}">
-            <div class="flex items-baseline justify-between gap-2 text-[12px]">
-              <span class="truncate text-on-surface">${escapeHtml(shortConcept(x.concepto))}</span>
-              <span class="shrink-0 whitespace-nowrap text-on-surface-variant"><b class="${BUDGET_TEXT[x.level]}">${moneyShort(x.spent)}</b> de ${moneyShort(x.limit)}</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="flex-1">${budgetBarHtml(x.spent, x.limit, x.level, 'h-2.5')}</div>
-              <span class="w-14 shrink-0 text-right text-[11px] ${BUDGET_TEXT[x.level]}">${tag}</span>
-            </div>
-          </div>`;
-        }).join('')}
+        <div class="flex items-center gap-2">
+          <div class="flex-1">${budgetBarHtml(x.spent, x.limit, x.level, 'h-2.5')}</div>
+          <span class="w-14 shrink-0 text-right text-[11px] ${BUDGET_TEXT[x.level]}">${tag}</span>
+        </div>
       </div>`;
   };
-  const body = macros.map(groupHtml).join('');
-  const allGood = !showAll && attention === 0
-    ? `<p class="text-body-sm text-secondary flex items-center gap-1"><span class="material-symbols-outlined text-[18px]">check_circle</span>Todo en orden: ningún concepto excedido ni cerca del tope.</p>` : '';
-  const toggle = others > 0 && attention > 0 || ui.statsBudgetAll
-    ? `<button type="button" data-action="stats-budget-all" class="self-start inline-flex items-center gap-0.5 text-label-md font-semibold text-secondary hover:underline">
-        <span class="material-symbols-outlined text-[18px]">${ui.statsBudgetAll ? 'expand_less' : 'expand_more'}</span>${ui.statsBudgetAll ? 'Ver solo lo que requiere atención' : `Ver los otros ${others}`}
-      </button>`
-    : others > 0 ? `<button type="button" data-action="stats-budget-all" class="self-start inline-flex items-center gap-0.5 text-label-md font-semibold text-secondary hover:underline"><span class="material-symbols-outlined text-[18px]">expand_more</span>Ver los ${others} conceptos</button>` : '';
-  box.innerHTML = allGood + body + toggle;
+  const sum = (list, f) => list.reduce((a, x) => a + f(x), 0);
+  const byPct = (a, b) => (b.spent / b.limit) - (a.spent / a.limit);
+  const groupsByState = [
+    { id: 'over', label: 'Excedidos', dot: BUDGET_BAR.over, list: rows.filter(x => x.level === 'over'),
+      note: l => `te pasaste ${moneyShort(sum(l, x => x.spent - x.limit))}`, noteClass: 'text-error' },
+    { id: 'left', label: 'Les falta', dot: BUDGET_BAR.ok, list: rows.filter(x => x.level === 'ok' || x.level === 'near'),
+      note: l => `quedan ${moneyShort(sum(l, x => x.limit - x.spent))}`, noteClass: 'text-secondary' },
+    { id: 'full', label: 'Completos', dot: BUDGET_BAR.full, list: rows.filter(x => x.level === 'full'),
+      note: () => 'justo el límite', noteClass: 'text-on-surface-variant' }
+  ].filter(g => g.list.length > 0);
+  // Si no hay excedidos y aún no se ha tocado ningún acordeón, se abre «Les falta»
+  const isOpen = id => ui.statsBudgetOpen.has(id)
+    || (!ui.statsBudgetTouched && id === 'left' && !groupsByState.some(g => g.id === 'over'));
+  box.innerHTML = groupsByState.map(g => {
+    const open = isOpen(g.id);
+    const nearCount = g.id === 'left' ? g.list.filter(x => x.level === 'near').length : 0;
+    return `
+      <div class="rounded-lg border border-slate-100">
+        <button type="button" data-action="stats-budget-group" data-group="${g.id}" aria-expanded="${open}" class="w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left">
+          <span class="flex items-center gap-1.5 min-w-0">
+            <span class="material-symbols-outlined text-[18px] text-on-surface-variant shrink-0 transition-transform duration-200 ${open ? 'rotate-90' : ''}">chevron_right</span>
+            <span class="w-2.5 h-2.5 rounded-full shrink-0 ${g.dot}"></span>
+            <span class="text-body-sm font-bold text-on-surface">${g.label}</span>
+            <span class="text-[11px] text-outline">· ${g.list.length}${nearCount ? ` (${nearCount} cerca del tope)` : ''}</span>
+          </span>
+          <span class="text-[11px] shrink-0 ${g.noteClass}">${g.note(g.list)}</span>
+        </button>
+        <div class="${open ? '' : 'hidden'} flex flex-col gap-2.5 px-2.5 pb-2.5">
+          ${g.list.sort(byPct).map(row).join('')}
+        </div>
+      </div>`;
+  }).join('');
 }
 
 // ‹ › de Estadísticas: mueve el mes, el año o la semana mostrados (nunca más allá de hoy)
