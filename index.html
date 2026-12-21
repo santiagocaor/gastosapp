@@ -207,7 +207,7 @@
           <div class="absolute -right-10 -top-10 w-44 h-44 rounded-full bg-secondary-container/20 blur-2xl pointer-events-none"></div>
           <div class="absolute -left-12 -bottom-12 w-40 h-40 rounded-full bg-primary/40 blur-xl pointer-events-none"></div>
 
-          <div class="relative z-10 flex flex-col space-y-space-md">
+          <div class="relative z-10 flex flex-col space-y-space-sm">
             <!-- Número principal: saldo en cuentas (el mismo de la pestaña Cuentas) -->
             <div class="flex flex-col">
               <div class="flex items-center gap-1.5 text-on-primary-container min-w-0">
@@ -217,22 +217,18 @@
                 </button>
               </div>
               <span id="balanceAmount" class="mt-0.5 text-display-lg-mobile font-display-lg-mobile font-bold tracking-tight break-all">$0</span>
-              <span id="balanceNote" class="hidden text-[11px] text-on-primary-container/80"></span>
             </div>
 
             <!-- Budget Consumption Progress Bar -->
-            <button type="button" data-action="goto" data-view="presupuestos" class="space-y-1.5 pt-space-xs text-left w-full">
+            <button type="button" id="budgetHomeBtn" data-action="goto" data-view="presupuestos" class="space-y-1.5 text-left w-full">
               <div class="flex items-center justify-between gap-2 text-body-sm text-on-primary-container">
                 <span class="flex items-center gap-1 min-w-0">
                   <span class="material-symbols-outlined text-[14px]">savings</span>
                   <span id="budgetProgressText" class="truncate">Presupuesto</span>
                 </span>
-                <span id="budgetRatioText" class="font-medium text-on-primary whitespace-nowrap">$0 / $0</span>
+                <span id="budgetRemainingText" class="whitespace-nowrap"></span>
               </div>
-              <div class="w-full h-2 rounded-full bg-primary overflow-hidden">
-                <div id="budgetBar" class="h-full bg-secondary-fixed-dim rounded-full transition-all duration-700 ease-out" style="width: 0%;"></div>
-              </div>
-              <p id="budgetRemainingText" class="text-body-sm text-on-primary-container/80 text-right"></p>
+              <div id="budgetBarTrack" class="w-full h-2 rounded-full bg-primary overflow-hidden flex"></div>
             </button>
 
             <!-- Detalle del mes (plegable) -->
@@ -260,18 +256,14 @@
 
         <!-- Quick Action Buttons -->
         <div class="grid grid-cols-2 gap-space-sm">
-          <button onclick="switchView('registrar'); setTransactionType('gasto');" class="group flex flex-col items-center justify-center p-3 rounded-xl bg-primary text-on-primary shadow-sm active:scale-95 transition-all text-center hover:bg-tertiary cursor-pointer" type="button">
-            <div class="w-10 h-10 rounded-full bg-secondary flex items-center justify-center mb-1.5 shadow-sm group-hover:scale-105 transition-transform">
-              <span class="material-symbols-outlined text-[22px]">add</span>
-            </div>
-            <span class="text-label-md font-semibold leading-tight">Añadir Gasto</span>
+          <button onclick="switchView('registrar'); setTransactionType('gasto');" class="h-12 flex items-center justify-center gap-2 px-3 rounded-xl bg-primary text-on-primary shadow-sm active:scale-95 transition-all hover:bg-tertiary cursor-pointer" type="button">
+            <span class="w-7 h-7 rounded-full bg-secondary flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[20px]">add</span></span>
+            <span class="text-label-md font-semibold whitespace-nowrap">Añadir Gasto</span>
           </button>
 
-          <button onclick="switchView('registrar'); setTransactionType('ingreso');" class="group flex flex-col items-center justify-center p-3 rounded-xl bg-surface-container-lowest text-on-surface border border-slate-100 shadow-xs active:scale-95 transition-all text-center hover:bg-surface-container-low cursor-pointer" type="button">
-            <div class="w-10 h-10 rounded-full bg-secondary-container flex items-center justify-center mb-1.5 group-hover:scale-105 transition-transform">
-              <span class="material-symbols-outlined text-on-secondary-container text-[20px]">payments</span>
-            </div>
-            <span class="text-label-md font-semibold leading-tight">Añadir Ingreso</span>
+          <button onclick="switchView('registrar'); setTransactionType('ingreso');" class="h-12 flex items-center justify-center gap-2 px-3 rounded-xl bg-surface-container-lowest text-on-surface border border-slate-100 shadow-xs active:scale-95 transition-all hover:bg-surface-container-low cursor-pointer" type="button">
+            <span class="w-7 h-7 rounded-full bg-secondary-container flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-on-secondary-container text-[18px]">payments</span></span>
+            <span class="text-label-md font-semibold whitespace-nowrap">Añadir Ingreso</span>
           </button>
         </div>
 
@@ -615,36 +607,26 @@
         </div>
 
         <!-- Metric Overview Card (Hero) -->
-        <div class="relative overflow-hidden rounded-xl bg-primary-container text-on-primary p-space-lg shadow-xl">
+        <div class="relative overflow-hidden rounded-xl bg-primary-container text-on-primary p-space-md shadow-xl">
           <div class="absolute -right-8 -top-8 w-44 h-44 rounded-full bg-secondary opacity-25 blur-2xl pointer-events-none"></div>
-          <div class="relative z-10 flex flex-col gap-space-md">
+          <div class="relative z-10 flex flex-col gap-space-sm">
             <span class="font-label-md text-on-primary-container tracking-wider uppercase">Gasto total</span>
-
-            <div class="flex items-baseline gap-1">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span id="statTotalExpense" class="text-display-lg-mobile font-display-lg-mobile text-on-primary font-bold tracking-tight">$0</span>
-              
-            </div>
-
-            <div class="flex flex-col gap-space-sm">
               <div id="statComparison" class="hidden"></div>
-
-              <div class="grid grid-cols-2 gap-2">
-                <div class="bg-black/10 rounded-lg p-2.5">
-                  <span class="font-body-sm text-on-primary/80 block">Ingresos</span>
-                  <span id="statIncome" class="font-data-sm text-secondary-fixed font-bold">$0</span>
-                </div>
-                <div class="bg-black/10 rounded-lg p-2.5">
-                  <span class="font-body-sm text-on-primary/80 block">Ahorro neto</span>
-                  <span id="statNet" class="font-data-sm text-secondary-fixed font-bold">$0</span>
-                </div>
+            </div>
+            <div class="grid grid-cols-3 rounded-lg bg-black/10 divide-x divide-on-primary/10">
+              <div class="px-2 py-2 min-w-0">
+                <span class="text-[11px] text-on-primary/80 block truncate">Ingresos</span>
+                <span id="statIncome" class="text-[13px] text-secondary-fixed font-bold whitespace-nowrap">$0</span>
               </div>
-
-              <div class="flex items-center justify-between gap-2 bg-black/10 rounded-lg p-2.5">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span class="material-symbols-outlined text-secondary-fixed-dim text-[18px]">pace</span>
-                  <span class="font-body-sm text-on-primary/90 whitespace-nowrap">Promedio por día</span>
-                </div>
-                <span id="statDailyPace" class="font-data-sm text-secondary-fixed font-bold whitespace-nowrap">$0</span>
+              <div class="px-2 py-2 min-w-0">
+                <span class="text-[11px] text-on-primary/80 block truncate">Ahorro neto</span>
+                <span id="statNet" class="text-[13px] text-secondary-fixed font-bold whitespace-nowrap">$0</span>
+              </div>
+              <div class="px-2 py-2 min-w-0">
+                <span class="text-[11px] text-on-primary/80 block truncate">Promedio/día</span>
+                <span id="statDailyPace" class="text-[13px] text-secondary-fixed font-bold whitespace-nowrap">$0</span>
               </div>
             </div>
           </div>
@@ -803,25 +785,22 @@
       <!-- VIEW 5: PRESUPUESTOS                           -->
       <!-- ============================================== -->
       <section id="view-cuentas" class="view-panel px-margin space-y-space-md pb-6">
-        <div class="relative overflow-hidden bg-primary-container text-on-primary rounded-xl p-space-lg shadow-xl">
+        <div class="relative overflow-hidden bg-primary-container text-on-primary rounded-xl p-space-md shadow-xl">
           <div class="absolute -right-8 -top-8 w-40 h-40 bg-secondary-container/10 rounded-full blur-2xl pointer-events-none"></div>
           <div class="relative z-10 flex flex-col space-y-space-sm">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-label-md tracking-wider uppercase opacity-90 font-medium">Saldo en cuentas</span>
-              <span class="text-label-md font-semibold px-2.5 py-1 rounded-full bg-surface-container-lowest/15 whitespace-nowrap">CAD</span>
-            </div>
+            <span class="text-label-md tracking-wider uppercase opacity-90 font-medium">Saldo en cuentas</span>
             <span id="accNeto" class="text-display-lg-mobile font-bold tracking-tight">CA$0.00</span>
             <div class="grid grid-cols-2 gap-2 pt-1">
               <div class="bg-black/10 rounded-lg p-2.5">
-                <span class="text-body-sm text-on-primary/80 block">Disponible (débito y efectivo)</span>
+                <span class="text-body-sm text-on-primary/80 block" title="Débito y efectivo">Disponible</span>
                 <span id="accDisponible" class="text-label-lg font-bold text-secondary-fixed">CA$0.00</span>
               </div>
               <div class="bg-black/10 rounded-lg p-2.5">
-                <span class="text-body-sm text-on-primary/80 block">Deuda en tarjetas de crédito</span>
+                <span class="text-body-sm text-on-primary/80 block">Deuda en tarjetas</span>
                 <span id="accDeuda" class="text-label-lg font-bold">CA$0.00</span>
               </div>
             </div>
-            <button type="button" data-action="open-transfer" class="mt-1 h-10 rounded-lg bg-surface-container-lowest/15 hover:bg-surface-container-lowest/25 text-on-primary text-label-md font-semibold flex items-center justify-center gap-1.5">
+            <button type="button" data-action="open-transfer" class="h-10 rounded-lg bg-surface-container-lowest/15 hover:bg-surface-container-lowest/25 text-on-primary text-label-md font-semibold flex items-center justify-center gap-1.5">
               <span class="material-symbols-outlined text-[18px]">swap_horiz</span> Transferir o pagar tarjeta
             </button>
           </div>
@@ -856,28 +835,23 @@
           </button>
         </div>
 
-        <div class="relative overflow-hidden bg-primary-container text-on-primary rounded-xl p-space-lg shadow-xl">
+        <div class="relative overflow-hidden bg-primary-container text-on-primary rounded-xl p-space-md shadow-xl">
           <div class="absolute -right-8 -top-8 w-40 h-40 bg-secondary-container/10 rounded-full blur-2xl pointer-events-none"></div>
           <div class="relative z-10 flex flex-col space-y-space-sm">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-label-md tracking-wider uppercase opacity-90 font-medium">Presupuesto total</span>
-              <span id="budgetHeroMonth" class="text-label-md font-semibold px-2.5 py-1 rounded-full bg-surface-container-lowest/15 whitespace-nowrap"></span>
-            </div>
+            <span class="text-label-md tracking-wider uppercase opacity-90 font-medium">Presupuesto total</span>
             <span id="budgetHeroTotal" class="text-display-lg-mobile font-bold tracking-tight">$0</span>
-            <div class="w-full h-2 bg-primary/60 rounded-full overflow-hidden">
-              <div id="budgetHeroBar" class="h-full bg-secondary-fixed-dim rounded-full transition-all duration-700" style="width: 0%;"></div>
-            </div>
-            <div class="grid grid-cols-2 gap-2 pt-1">
+            <div id="budgetHeroTrack" class="w-full h-2 bg-primary/60 rounded-full overflow-hidden flex"></div>
+            <div class="grid grid-cols-2 gap-2">
               <div class="bg-black/10 rounded-lg p-2.5">
                 <span class="text-body-sm text-on-primary/80 block">Gastado</span>
                 <span id="budgetHeroSpent" class="text-label-lg font-bold">$0</span>
               </div>
               <div class="bg-black/10 rounded-lg p-2.5">
-                <span class="text-body-sm text-on-primary/80 block">Disponible</span>
+                <span id="budgetHeroRemainingLabel" class="text-body-sm text-on-primary/80 block">Disponible</span>
                 <span id="budgetHeroRemaining" class="text-label-lg font-bold text-secondary-fixed">$0</span>
               </div>
             </div>
-            <p id="budgetHeroProjection" class="text-body-sm text-on-primary-container flex items-start gap-1"></p>
+            <p id="budgetHeroProjection" class="text-body-sm text-on-primary-container"></p>
           </div>
         </div>
 

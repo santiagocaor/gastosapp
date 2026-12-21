@@ -1903,6 +1903,11 @@ function initActions() {
       case 'rec-delete':
         handleRecurringAction(d.action, d.tpl, d.month);
         break;
+      case 'assign-accounts':
+        // Movimientos sin cuenta, de todo el historial: se editan uno a uno y al guardar se vuelve aquí
+        Object.assign(ui.mov, { cat: 'a:', concept: 'all', type: 'all', period: 'todo' });
+        switchView('movimientos');
+        break;
       case 'goto-account-movements':
         ui.mov.cat = `a:${d.account}`;
         ui.mov.concept = 'all';
@@ -2002,13 +2007,24 @@ function updateBalance() {
     balEl.textContent = formatCurrency(state.accountsTotals().neto, 'CAD');
     if (eye) eye.textContent = 'visibility';
   }
-  const out = state.movementsOutsideAccounts();
-  const nOut = out.sinCuenta + out.otraCuenta;
-  const note = document.getElementById('balanceNote');
-  if (note) {
-    note.textContent = nOut > 0 ? `${nOut} movimiento${nOut === 1 ? '' : 's'} sin una cuenta activa no se incluye${nOut === 1 ? '' : 'n'}` : '';
-    note.classList.toggle('hidden', nOut === 0);
+}
+
+// Barra de presupuesto sobre el fondo verde oscuro de las tarjetas de Inicio y Presupuesto.
+// Mismos estados que la lista: excedido = gris hasta el límite y rojo lo que se pasó.
+function heroBudgetBar(trackId, spent, limit) {
+  const track = document.getElementById(trackId);
+  if (!track) return 'none';
+  const level = budgetLevel(spent, limit);
+  if (level === 'over') {
+    const at = Math.max(0, Math.min(100, (limit / spent) * 100));
+    track.innerHTML = `<div class="h-full bg-white/45" style="width: ${at}%"></div><div class="h-full flex-1 bg-red-400 border-l-2 border-primary-container"></div>`;
+  } else {
+    const pct = limit > 0 ? Math.min((spent / limit) * 100, 100) : 0;
+    const color = { near: 'bg-amber-400', full: 'bg-emerald-300' }[level] || 'bg-secondary-fixed-dim';
+    track.innerHTML = `<div class="h-full rounded-full transition-all duration-700 ${color}" style="width: ${pct}%"></div>`;
   }
+  track.title = level === 'over' ? `Límite ${state.formatMoney(limit)} · te pasaste ${state.formatMoney(spent - limit)}` : '';
+  return level;
 }
 
 // ========================================================
@@ -2098,19 +2114,19 @@ function renderDashboard() {
     }
   }
 
-  setText('budgetProgressText', `Presupuesto ${Math.round(b.pctRaw)}%`);
-  setText('budgetRatioText', `${state.formatMoney(b.spent, { compact: true })} / ${state.formatMoney(b.budget, { compact: true })}`);
-  const bBar = document.getElementById('budgetBar');
-  if (bBar) {
-    bBar.style.width = `${b.pct}%`;
-    bBar.classList.toggle('bg-error-container', b.pctRaw > 100);
-    bBar.classList.toggle('bg-secondary-fixed-dim', b.pctRaw <= 100);
-  }
+  setText('budgetProgressText', b.budget > 0 ? `Presupuesto ${Math.round(b.pctRaw)}%` : 'Sin presupuesto');
+  const level = heroBudgetBar('budgetBarTrack', b.spent, b.budget);
+  document.getElementById('budgetHomeBtn')?.setAttribute('title', `Gastado ${state.formatMoney(b.spent)} de ${state.formatMoney(b.budget)}`);
   let remText;
-  if (b.rem < 0) remText = `Excedido por ${state.formatMoney(-b.rem)}`;
-  else if (b.isCurrent) remText = `Quedan ${state.formatMoney(b.rem)} para ${b.daysLeft} día${b.daysLeft === 1 ? '' : 's'}`;
-  else remText = `Sobraron ${state.formatMoney(b.rem)} ese mes`;
-  setText('budgetRemainingText', remText);
+  if (level === 'over') remText = `Excedido por ${state.formatMoney(-b.rem)}`;
+  else if (level === 'full') remText = '✓ Justo el límite';
+  else if (b.isCurrent) remText = `Quedan ${state.formatMoney(b.rem)} · ${b.daysLeft} día${b.daysLeft === 1 ? '' : 's'}`;
+  else remText = `Sobraron ${state.formatMoney(b.rem)}`;
+  const remEl = document.getElementById('budgetRemainingText');
+  if (remEl) {
+    remEl.textContent = b.budget > 0 ? remText : '';
+    remEl.className = `whitespace-nowrap ${level === 'over' ? 'text-red-300 font-bold' : level === 'near' ? 'text-amber-300 font-semibold' : 'text-on-primary font-medium'}`;
+  }
 }
 
 // Ícono de un movimiento: según su concepto o subcategoría (regalo, ropa, comida…), y si no hay
@@ -2343,13 +2359,14 @@ function fillMovementCategories() {
   const cat = document.getElementById('movCategory');
   if (!cat) return;
   const sig = JSON.stringify([macroList(), Object.keys(ingresoCatalog()), state.data.cuentas.map(a => a.nombre)]);
-  if (cat.dataset.sig === sig) return;
+  if (cat.dataset.sig !== sig) {
   cat.dataset.sig = sig;
   cat.innerHTML = `<option value="all">Todas las categorías</option>
       <optgroup label="Gastos">${macroList().map(m => `<option value="g:${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('')}</optgroup>
       <optgroup label="Ingresos">${Object.keys(ingresoCatalog()).map(t => `<option value="i:${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}</optgroup>
-      <optgroup label="Por cuenta">${state.data.cuentas.map(a => `<option value="a:${escapeHtml(a.nombre)}">${escapeHtml(a.nombre)}</option>`).join('')}</optgroup>
+      <optgroup label="Por cuenta"><option value="a:">Sin cuenta</option>${state.data.cuentas.map(a => `<option value="a:${escapeHtml(a.nombre)}">${escapeHtml(a.nombre)}</option>`).join('')}</optgroup>
       <optgroup label="Gastos por medio de pago">${Object.entries(MEDIOS_PAGO).map(([k, v]) => `<option value="m:${k}">${escapeHtml(v.label)}</option>`).join('')}</optgroup>`;
+  }
   cat.value = [...cat.options].some(o => o.value === ui.mov.cat) ? ui.mov.cat : 'all';
   ui.mov.cat = cat.value;
 }
@@ -2401,7 +2418,7 @@ function renderMovementsView() {
   // Transferencias entre cuentas (y ajustes de saldo): en "Todos", sin filtro de categoría o
   // concepto, o al filtrar por una de sus cuentas. No suman en ingresos ni en gastos.
   const catKind = f.cat === 'all' ? '' : f.cat.slice(0, 1);
-  if (f.type === 'all' && f.concept === 'all' && (catKind === '' || catKind === 'a')) {
+  if (f.type === 'all' && f.concept === 'all' && (catKind === '' || (catKind === 'a' && f.cat !== 'a:'))) {
     const accName = catKind === 'a' ? normalizeText(f.cat.slice(2)) : '';
     let transfers = state.data.transferencias.filter(t => inRange(t.fecha, start, end));
     if (accName) transfers = transfers.filter(t => normalizeText(t.cuentaOrigen) === accName || normalizeText(t.cuentaDestino) === accName);
@@ -2678,6 +2695,8 @@ function renderAccountsReconcile() {
   const hasDiff = Math.abs(diff) >= 0.01;
   document.getElementById('navCuentasDot')?.classList.toggle('hidden', !hasDiff);
   document.getElementById('accReconcile')?.classList.toggle('hidden', !hasDiff);
+  // La alerta ya nombra los movimientos sin cuenta: la nota azul sobraría
+  if (hasDiff) document.getElementById('accNote')?.classList.add('hidden');
   if (alert) {
     alert.classList.toggle('hidden', !hasDiff);
     if (hasDiff) {
@@ -2693,8 +2712,11 @@ function renderAccountsReconcile() {
           <span class="material-symbols-outlined text-[20px] text-error shrink-0">warning</span>
           <div class="min-w-0 space-y-1">
             <p class="font-bold text-on-error-container">Tus cuentas no coinciden con tus movimientos por ${diff < 0 ? '−' : '+'}${formatCurrency(Math.abs(diff), 'CAD')}</p>
-            <p class="text-on-error-container/90">El dinero en tus cuentas no es igual a lo que dan tus movimientos (saldos iniciales + ingresos − gastos). Se debe a: ${escapeHtml(causes.join(', '))}.</p>
-            <button type="button" data-action="open-reconcile" class="font-semibold text-error underline underline-offset-2">Ver por qué</button>
+            <p class="text-on-error-container/90">Se debe a: ${escapeHtml(causes.join(', '))}.</p>
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+              ${counts.sinCuenta ? `<button type="button" data-action="assign-accounts" class="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-error text-on-error font-semibold">Asignar cuenta (${counts.sinCuenta})</button>` : ''}
+              <button type="button" data-action="open-reconcile" class="font-semibold text-error underline underline-offset-2">Ver por qué</button>
+            </div>
           </div>
         </div>`;
     }
@@ -3373,12 +3395,16 @@ function renderBudgetsView() {
   const dim = daysInMonth(key);
   const day = b.isCurrent ? new Date().getDate() : dim;
 
-  setText('budgetHeroMonth', monthLabel(key, true));
   setText('budgetHeroTotal', state.formatMoney(b.budget));
   setText('budgetHeroSpent', state.formatMoney(b.spent));
-  setText('budgetHeroRemaining', b.rem >= 0 ? state.formatMoney(b.rem) : `-${state.formatMoney(-b.rem)}`);
-  const heroBar = document.getElementById('budgetHeroBar');
-  if (heroBar) heroBar.style.width = `${b.pct}%`;
+  const heroLevel = heroBudgetBar('budgetHeroTrack', b.spent, b.budget);
+  const over = heroLevel === 'over';
+  setText('budgetHeroRemainingLabel', over ? 'Te pasaste' : 'Disponible');
+  const remEl = document.getElementById('budgetHeroRemaining');
+  if (remEl) {
+    remEl.textContent = over ? state.formatMoney(-b.rem) : heroLevel === 'full' ? '✓ Justo el límite' : state.formatMoney(b.rem);
+    remEl.className = `text-label-lg font-bold ${over ? 'text-red-300' : heroLevel === 'near' ? 'text-amber-300' : 'text-secondary-fixed'}`;
+  }
 
   const monthGastos = state.gastosEntre(...state.monthBounds(key));
   const { spent: macroTotals, fuera: macroFuera } = state.budgetSpent(monthGastos);
@@ -3395,9 +3421,14 @@ function renderBudgetsView() {
   const { spent: variableMacro } = state.budgetSpent(monthGastos.filter(g => !isFixed(g)));
   const factor = b.isCurrent && day > 0 ? dim / day - 1 : 0;
   const projectedTotal = b.spent + Object.values(variableMacro).reduce((a, v) => a + v, 0) * factor;
-  setText('budgetHeroProjection', b.isCurrent
-    ? `A este ritmo cerrarás el mes en ${state.formatMoney(projectedTotal)}${b.budget > 0 ? ` (${Math.round((projectedTotal / b.budget) * 100)}% del presupuesto)` : ''}. Los gastos fijos (recurrentes y conceptos ya completos) no se repiten en el cálculo.`
-    : `Cerraste el mes en ${state.formatMoney(b.spent)}`);
+  const proj = document.getElementById('budgetHeroProjection');
+  if (proj) {
+    const pctProj = b.budget > 0 ? Math.round((projectedTotal / b.budget) * 100) : 0;
+    proj.innerHTML = b.isCurrent
+      ? `A este ritmo: <b class="${pctProj > 100 ? 'text-red-300' : 'text-on-primary'}">${state.formatMoney(projectedTotal)}</b>${b.budget > 0 ? ` (${pctProj}%)` : ''} al cerrar el mes`
+      : `Cerraste el mes en ${state.formatMoney(b.spent)}`;
+    proj.title = b.isCurrent ? 'Proyección: lo variable se extiende al resto del mes; los gastos fijos (recurrentes y conceptos ya completos) no se repiten.' : '';
+  }
   const categorias = getCategorias();
   const q = normalizeText(ui.categorySearch.trim());
 
@@ -3634,15 +3665,15 @@ function renderStatisticsView() {
       const prev = sumValor(state.gastosEntre(r.prevStart, r.prevEnd));
       cmp.classList.remove('hidden');
       if (prev <= 0) {
-        cmp.innerHTML = `<span class="material-symbols-outlined text-[18px]">info</span><span class="font-label-md font-semibold">Sin gastos en ${escapeHtml(r.prevLabel)} para comparar</span>`;
-        cmp.className = 'inline-flex items-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-surface-container-high text-on-surface self-start';
+        cmp.innerHTML = `<span class="font-semibold">Sin gastos en ${escapeHtml(r.prevLabel)} para comparar</span>`;
+        cmp.className = 'inline-flex items-center gap-1 py-0.5 px-2 rounded-md text-[12px] bg-surface-container-high text-on-surface';
       } else {
         const diff = totalGastos - prev;
         const pct = Math.round(Math.abs(diff / prev) * 100);
         const less = diff <= 0;
-        cmp.className = `inline-flex flex-wrap items-center gap-1.5 py-1.5 px-2.5 rounded-lg self-start ${less ? 'bg-secondary-container text-on-secondary-container' : 'bg-amber-100 text-amber-900'}`;
+        cmp.className = `inline-flex items-center py-0.5 px-2 rounded-md text-[12px] ${less ? 'bg-secondary-container text-on-secondary-container' : 'bg-amber-100 text-amber-900'}`;
         cmp.title = `${less ? 'Menos' : 'Más'} que ${r.prevLabel}: ${state.formatMoney(Math.abs(diff))}`;
-        cmp.innerHTML = `<span class="font-label-md font-semibold">${less ? '↓' : '↑'} ${pct}% vs. ${escapeHtml(r.prevLabel)}</span>`;
+        cmp.innerHTML = `<span class="font-semibold">${less ? '↓' : '↑'} ${pct}% vs. ${escapeHtml(r.prevLabel)}</span>`;
       }
     }
   }
@@ -4558,6 +4589,7 @@ function initForm() {
 
 function resetForm() {
   form.editing = null;
+  form.returnTo = null;
   form.fromTemplate = null;
   form.keep = null; // categoría del registro que se edita (aunque ya no esté en el catálogo)
   form.moneda = state.data.registroMoneda;
@@ -4957,6 +4989,8 @@ function startEdit(type, id) {
   const item = state.find(type, id);
   if (!item) return;
   form.editing = { type, id, synced: item.synced === true };
+  // Al guardar se vuelve a la lista desde donde se abrió, en el mismo punto (p. ej. al asignar cuentas)
+  form.returnTo = { view: state.data.activeTab, y: window.scrollY };
   form.type = type;
   form.keep = type === 'gasto' ? { macro: item.macroCategoria, sub: item.subcategoria } : { tipo: item.tipoIngreso };
   if (type === 'gasto') {
@@ -5104,9 +5138,15 @@ async function saveForm() {
   }
 
   // Ver el mes del registro guardado
-  ui.viewMonth = fecha.slice(0, 7) <= currentMonthKey() ? fecha.slice(0, 7) : currentMonthKey();
+  const back = form.editing && form.returnTo;
   resetForm();
-  switchView('inicio');
+  if (back && (back.view === 'movimientos' || back.view === 'cuentas')) {
+    switchView(back.view, { scroll: false });
+    requestAnimationFrame(() => window.scrollTo(0, back.y));
+  } else {
+    ui.viewMonth = fecha.slice(0, 7) <= currentMonthKey() ? fecha.slice(0, 7) : currentMonthKey();
+    switchView('inicio');
+  }
 }
 
 // ========================================================
