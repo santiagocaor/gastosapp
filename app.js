@@ -820,6 +820,11 @@ class AppState {
     return this.isFullSync() && this.data.sheetsVersion >= 10;
   }
 
+  // v12: columna Tienda en Registro de Gastos (y renombrar tiendas en la hoja)
+  supportsStores() {
+    return this.isFullSync() && this.data.sheetsVersion >= 12;
+  }
+
   canEditCatalog() {
     return !this.data.googleScriptUrl || this.supportsCatalogEdit();
   }
@@ -1135,6 +1140,7 @@ class AppState {
         note: item.nota || "",
         paymentMethod: item.nota || "", // nombre que usaba el script antiguo
         paymentType: MEDIOS_PAGO[item.medioPago]?.label || "",
+        store: item.tienda || "", // v12: un script anterior lo ignora
         ...account,
         ...currency
       };
@@ -1404,6 +1410,7 @@ class AppState {
       base.moneda = 'COP';
     }
     if (type === 'transferencia') return { ...base, cuentaOrigen: String(r.cuentaOrigen || ''), cuentaDestino: String(r.cuentaDestino || '') };
+    if (type === 'gasto' && String(r.tienda || '').trim()) base.tienda = String(r.tienda).trim();
     return type === 'gasto'
       ? { ...base, macroCategoria: r.macroCategoria || "Necesidades", subcategoria: r.subcategoria || "Varios" }
       : { ...base, tipoIngreso: r.tipoIngreso || "Laboral" };
@@ -1474,6 +1481,8 @@ class AppState {
               if (!m.medioPago && prev.medioPago) merged.medioPago = prev.medioPago;
               // Script sin columna Cuenta (v7): se conserva la cuenta guardada en la app
               if (!m.cuenta && prev.cuenta) merged.cuenta = prev.cuenta;
+              // Script sin columna Tienda (antes de v12): se conserva la tienda guardada en la app
+              if (!this.supportsStores() && !m.tienda && prev.tienda) merged.tienda = prev.tienda;
               // Script sin columnas de moneda: se conserva la moneda original guardada en la app
               if (!m.moneda && prev.moneda === 'CAD' && Math.round(prev.valor) === Math.round(m.valor)) {
                 Object.assign(merged, { moneda: 'CAD', montoOriginal: prev.montoOriginal, tasa: prev.tasa });
@@ -1484,7 +1493,10 @@ class AppState {
         });
 
         // Renombres del catálogo aún sin enviar: los gastos traídos de la hoja conservan el nombre nuevo
-        this.data.pendingCatalogOps.forEach(o => { if (o.action === 'renameCatalog') renameGastosPath(o.body.from, o.body.to); });
+        this.data.pendingCatalogOps.forEach(o => {
+          if (o.action === 'renameCatalog') renameGastosPath(o.body.from, o.body.to);
+          if (o.action === 'renameStore') renameStoreLocal(o.body.from, o.body.to);
+        });
 
         // Script v7: presupuestos y recurrentes compartidos (después de los movimientos, para
         // que los recurrentes ya registrados en otro dispositivo no se vuelvan a crear)
@@ -1808,6 +1820,16 @@ function initActions() {
         setTimeout(() => document.getElementById('regConceptoSelect')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
         break;
       case 'quick-fill': applyQuickCombo(ui.quickCombos?.[Number(d.i)]); break;
+      case 'store-pick': pickStore(ui.storeChoices?.[Number(d.i)]); break;
+      case 'open-stores':
+        closeModal('sheetsConfigModal');
+        renderStoresModal();
+        openModal('storesModal');
+        break;
+      case 'store-rename': openStoreEdit(ui.storeRows?.[Number(d.i)]); break;
+      case 'store-delete': deleteStore(ui.storeRows?.[Number(d.i)]); break;
+      case 'store-movements': gotoStoreMovements(ui.storeRows?.[Number(d.i)]); break;
+      case 'store-sort': ui.storeSort = d.sort; renderStoresModal(); break;
       case 'select-cuenta':
         form.cuenta = d.cuenta;
         renderFormAccount();
@@ -2066,6 +2088,7 @@ function renderAll() {
   renderRecurringCard();
   if (document.getElementById('recurringModal')?.classList.contains('open')) renderRecurringModal();
   if (document.getElementById('catalogModal')?.classList.contains('open')) renderCatalogModal();
+  if (document.getElementById('storesModal')?.classList.contains('open')) renderStoresModal();
   renderConverterToggle();
 }
 
@@ -2192,8 +2215,10 @@ function movementRow(m) {
   const isGasto = m.type === 'gasto';
   const color = isGasto ? macroConf(m.macroCategoria).color : '#006c49';
   const concept = shortConcept(m.concepto) || (isGasto ? m.subcategoria : m.tipoIngreso) || 'Sin concepto';
-  const title = m.nota ? m.nota : concept;
-  const detail = m.nota ? concept : (isGasto ? (m.subcategoria && m.subcategoria !== concept ? m.subcategoria : m.macroCategoria) : (m.tipoIngreso || 'Ingreso'));
+  // Título: la nota o, si no hay, la tienda; el concepto pasa a la línea de abajo
+  const tienda = isGasto ? String(m.tienda || '').trim() : '';
+  const title = m.nota || tienda || concept;
+  const detail = m.nota || tienda ? concept : (isGasto ? (m.subcategoria && m.subcategoria !== concept ? m.subcategoria : m.macroCategoria) : (m.tipoIngreso || 'Ingreso'));
   const pending = m.synced === false && state.data.googleScriptUrl
     ? (m.syncError
       ? `<span class="material-symbols-outlined text-[14px] text-error" title="${escapeHtml(m.syncError)}">sync_problem</span>`
@@ -2202,6 +2227,8 @@ function movementRow(m) {
   const medio = m.cuenta ? accountChip(m.cuenta)
     : isGasto && MEDIOS_PAGO[m.medioPago] ? `<span class="material-symbols-outlined text-[14px] text-outline" title="${MEDIOS_PAGO[m.medioPago].label}">${MEDIOS_PAGO[m.medioPago].icon}</span>` : '';
   const recurring = m.recurrenteId ? `<span class="material-symbols-outlined text-[14px] text-secondary" title="Movimiento recurrente">event_repeat</span>` : '';
+  const store = tienda && !storeKey(title).includes(storeKey(tienda))
+    ? `<span class="inline-flex items-center gap-0.5 min-w-0 shrink truncate" title="Tienda"><span class="material-symbols-outlined text-[13px] text-outline">storefront</span><span class="truncate">${escapeHtml(tienda)}</span></span><span class="text-outline shrink-0">·</span>` : '';
   // Monto en la moneda original cuando no coincide con la que se está mostrando
   const itemCurrency = m.moneda === 'CAD' ? 'CAD' : 'COP';
   const original = itemCurrency !== displayCurrency()
@@ -2213,7 +2240,7 @@ function movementRow(m) {
       </div>
       <div class="flex-1 min-w-0">
         <p class="text-body-md font-semibold text-on-surface truncate">${escapeHtml(title)}</p>
-        <p class="text-[12px] text-on-surface-variant flex items-center gap-1.5 min-w-0"><span class="truncate shrink-0 max-w-[70%]">${escapeHtml(detail)}</span>${medio ? '<span class="text-outline shrink-0">·</span>' : ''}${medio}${recurring}${pending}</p>
+        <p class="text-[12px] text-on-surface-variant flex items-center gap-1.5 min-w-0"><span class="truncate shrink-0 max-w-[70%]">${escapeHtml(detail)}</span>${store || medio ? '<span class="text-outline shrink-0">·</span>' : ''}${store && !medio ? store.replace(/<span class="text-outline shrink-0">·<\/span>$/, '') : store}${medio}${recurring}${pending}</p>
       </div>
       <div class="shrink-0 text-right leading-tight">
         <span class="text-body-md font-bold whitespace-nowrap ${isGasto ? 'text-on-surface' : 'text-secondary'}">${isGasto ? '' : '+'}${state.formatMoney(itemCOP(m))}</span>
@@ -2434,7 +2461,7 @@ function renderMovementsView() {
     all = all.filter(m => m.type === type && m.concepto === concepto);
   }
   if (q) {
-    all = all.filter(m => [m.concepto, shortConcept(m.concepto), m.nota, m.subcategoria, m.macroCategoria, m.tipoIngreso, m.cuenta]
+    all = all.filter(m => [m.concepto, shortConcept(m.concepto), m.nota, m.tienda, m.subcategoria, m.macroCategoria, m.tipoIngreso, m.cuenta]
       .some(v => normalizeText(v).includes(q)));
   }
   // Transferencias entre cuentas (y ajustes de saldo): en "Todos", sin filtro de categoría o
@@ -4578,6 +4605,7 @@ function addRecurring(type, item, modo) {
       moneda: item.moneda === 'CAD' ? 'CAD' : 'COP',
       medioPago: item.medioPago,
       cuenta: item.cuenta,
+      tienda: item.tienda,
       montoOriginal: item.montoOriginal,
       valor: item.valor
     },
@@ -4810,6 +4838,17 @@ function updateRecurringAmount(tplId, value) {
 function initForm() {
   document.getElementById('regConceptoSelect')?.addEventListener('change', e => { form.concepto = e.target.value; renderFormBudget(); renderFormQuick(); });
   document.getElementById('regConceptoIngresoSelect')?.addEventListener('change', e => { form.conceptoIngreso = e.target.value; renderFormQuick(); });
+  const tiendaInput = document.getElementById('regTienda');
+  tiendaInput?.addEventListener('input', () => { form.storeHint = ''; renderFormStores(); });
+  // Al salir del campo se usa la forma ya conocida ("costco" → "Costco")
+  tiendaInput?.addEventListener('change', () => {
+    const canon = canonicalStore(tiendaInput.value);
+    if (canon !== tiendaInput.value) { tiendaInput.value = canon; renderFormStores(); }
+  });
+  // Tocar una sugerencia no quita el foco del campo (si no, se redibuja antes del clic)
+  document.getElementById('regTiendaList')?.addEventListener('mousedown', e => { if (e.target.closest('[data-action="store-pick"]')) e.preventDefault(); });
+  document.getElementById('storeEditSave')?.addEventListener('click', saveStoreEdit);
+  document.getElementById('storeEditInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveStoreEdit(); } });
   document.getElementById('saveExpenseBtn')?.addEventListener('click', saveForm);
   document.getElementById('expenseAmountInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') saveForm(); });
   document.getElementById('expenseAmountInput')?.addEventListener('input', renderFormCurrency);
@@ -4833,6 +4872,9 @@ function resetForm() {
   const modo = document.getElementById('regRecurrenteModo');
   if (amt) amt.value = '';
   if (nota) nota.value = '';
+  const tienda = document.getElementById('regTienda');
+  if (tienda) tienda.value = '';
+  form.storeHint = '';
   if (date) date.value = localISODate();
   if (rec) rec.checked = false;
   if (modo) modo.value = 'proponer';
@@ -5249,6 +5291,7 @@ function renderFormSyncHints() {
   renderFormMedio();
   renderFormRecurrence();
   renderFormQuick();
+  renderFormStores();
 }
 
 function startEdit(type, id) {
@@ -5274,6 +5317,8 @@ function startEdit(type, id) {
 
   document.getElementById('expenseAmountInput').value = item.moneda === 'CAD' ? item.montoOriginal : item.valor;
   document.getElementById('expenseNote').value = item.nota || '';
+  document.getElementById('regTienda').value = type === 'gasto' ? (item.tienda || '') : '';
+  form.storeHint = '';
   document.getElementById('regDateInput').value = isIsoDate(item.fecha) ? item.fecha : localISODate();
   document.getElementById('regRecurrente').checked = false;
   document.getElementById('editBanner')?.classList.remove('hidden');
@@ -5303,6 +5348,7 @@ function startFromTemplate(tplId, monthKey) {
   switchView('registrar');
   document.getElementById('expenseAmountInput').value = d.moneda === 'CAD' ? d.montoOriginal : d.valor;
   document.getElementById('expenseNote').value = d.nota || '';
+  document.getElementById('regTienda').value = tpl.type === 'gasto' ? (d.tienda || '') : '';
   document.getElementById('regDateInput').value = recurringDueDate(tpl, monthKey);
   renderFormSelectors();
 }
@@ -5335,7 +5381,7 @@ async function saveForm() {
     : { valor: Math.round(val), moneda: 'COP', montoOriginal: undefined, tasa: undefined };
 
   const fields = form.type === 'gasto'
-    ? { ...money, fecha, macroCategoria: form.macro, subcategoria: form.sub, concepto: document.getElementById('regConceptoSelect')?.value || form.concepto, nota, medioPago: acc.tipo, cuenta: acc.nombre }
+    ? { ...money, fecha, macroCategoria: form.macro, subcategoria: form.sub, concepto: document.getElementById('regConceptoSelect')?.value || form.concepto, nota, medioPago: acc.tipo, cuenta: acc.nombre, tienda: canonicalStore(document.getElementById('regTienda')?.value) || undefined }
     : { ...money, fecha, tipoIngreso: form.tipoIngreso, concepto: document.getElementById('regConceptoIngresoSelect')?.value || form.conceptoIngreso, nota, cuenta: acc.nombre };
 
   const label = form.type === 'gasto' ? 'Gasto' : 'Ingreso';
@@ -5413,6 +5459,208 @@ async function saveForm() {
     ui.viewMonth = fecha.slice(0, 7) <= currentMonthKey() ? fecha.slice(0, 7) : currentMonthKey();
     switchView('inicio');
   }
+}
+
+// ========================================================
+// TIENDAS (dónde se hizo cada compra; la lista sale de los gastos registrados)
+// ========================================================
+
+// "Mcdonald's" → "mcdonald s": sin tildes, mayúsculas ni signos (igual que el script v12)
+function storeKey(s) {
+  return normalizeText(s).replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+// Tiendas con sus compras: nombre (la forma más reciente), número, total en COP y concepto habitual
+function storeStats() {
+  const map = new Map();
+  const today = localISODate();
+  state.list('gasto').forEach(g => {
+    const nombre = String(g.tienda || '').trim();
+    const key = storeKey(nombre);
+    if (!key) return;
+    let s = map.get(key);
+    if (!s) map.set(key, s = { key, nombre, n: 0, total: 0, last: '', score: 0, combos: new Map() });
+    const fecha = isIsoDate(g.fecha) ? g.fecha : '';
+    s.n++;
+    s.total += itemCOP(g);
+    if (fecha >= s.last) { s.last = fecha; s.nombre = nombre; }
+    const age = fecha ? Math.max(0, (parseISODate(today) - parseISODate(fecha)) / 864e5) : 365;
+    s.score += 1 / (1 + age / 30);
+    const ck = JSON.stringify([g.macroCategoria, g.subcategoria, g.concepto]);
+    const c = s.combos.get(ck) || { macro: g.macroCategoria, sub: g.subcategoria, concepto: g.concepto, n: 0, last: '' };
+    c.n++;
+    if (fecha >= c.last) c.last = fecha;
+    s.combos.set(ck, c);
+  });
+  return [...map.values()].map(s => {
+    const combo = [...s.combos.values()].sort((a, b) => b.n - a.n || (b.last > a.last ? 1 : b.last < a.last ? -1 : 0))[0];
+    delete s.combos;
+    return { ...s, combo };
+  });
+}
+
+// Si la tienda ya existe (sin importar mayúsculas ni tildes) se usa su nombre ya registrado
+function canonicalStore(v) {
+  const name = String(v || '').trim().replace(/\s+/g, ' ');
+  if (!name) return '';
+  const found = storeStats().find(s => s.key === storeKey(name));
+  return found ? found.nombre : name;
+}
+
+// Concepto habitual de la tienda, solo si sigue en el catálogo
+function storeComboValid(c) {
+  if (!c) return false;
+  return (getCategorias()[c.macro]?.subcategorias[c.sub] || []).includes(c.concepto);
+}
+
+function renderFormStores() {
+  const box = document.getElementById('regTiendaBox');
+  const list = document.getElementById('regTiendaList');
+  const hint = document.getElementById('regTiendaHint');
+  const input = document.getElementById('regTienda');
+  if (!box || !list || !input) return;
+  const isGasto = form.type === 'gasto';
+  box.classList.toggle('hidden', !isGasto);
+  if (!isGasto) { list.innerHTML = ''; return; }
+  const q = storeKey(input.value);
+  const all = storeStats();
+  const choices = q
+    ? all.filter(s => s.key.includes(q)).sort((a, b) => (b.key.startsWith(q) - a.key.startsWith(q)) || b.score - a.score).slice(0, 8)
+    : all.sort((a, b) => b.score - a.score).slice(0, 8);
+  ui.storeChoices = choices;
+  list.classList.toggle('hidden', !choices.length);
+  list.innerHTML = choices.map((s, i) => {
+    const active = s.key === q;
+    return `<button type="button" data-action="store-pick" data-i="${i}" aria-pressed="${active}"
+      class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-label-md font-semibold whitespace-nowrap transition-all ${active ? 'bg-secondary/15 border-secondary text-primary' : 'bg-surface-container-lowest border-slate-200 text-on-surface shadow-xs'}">
+      <span class="material-symbols-outlined text-[15px] text-outline">storefront</span>${escapeHtml(s.nombre)}</button>`;
+  }).join('');
+  if (hint) {
+    hint.textContent = form.storeHint || (all.length ? '' : 'Escribe dónde compraste; la próxima vez aparecerá aquí.');
+    hint.classList.toggle('hidden', !hint.textContent);
+  }
+}
+
+// Elegir una tienda conocida: en un registro nuevo se propone su concepto habitual
+function pickStore(s) {
+  const input = document.getElementById('regTienda');
+  if (!s || !input) return;
+  input.value = s.nombre;
+  form.storeHint = '';
+  if (!form.editing && storeComboValid(s.combo)) {
+    const curConcept = document.getElementById('regConceptoSelect')?.value || form.concepto;
+    const same = s.combo.macro === form.macro && s.combo.sub === form.sub && s.combo.concepto === curConcept;
+    form.macro = s.combo.macro;
+    form.sub = s.combo.sub;
+    form.concepto = s.combo.concepto;
+    if (!same) form.storeHint = `Concepto habitual en ${s.nombre}: ${shortConcept(s.combo.concepto)}. Puedes cambiarlo arriba.`;
+    renderFormSelectors();
+  } else {
+    renderFormStores();
+  }
+  const amt = document.getElementById('expenseAmountInput');
+  if (amt && !amt.value) amt.focus({ preventScroll: true });
+}
+
+// Cambia la tienda en los gastos de la app ('' la quita). Devuelve cuántos cambió.
+function renameStoreLocal(from, to) {
+  const fk = storeKey(from);
+  let n = 0;
+  state.data.gastos.forEach(g => {
+    if (!g.tienda || storeKey(g.tienda) !== fk || g.tienda === to) return;
+    if (to) g.tienda = to;
+    else delete g.tienda;
+    n++;
+  });
+  return n;
+}
+
+function applyStoreChange(from, to) {
+  const n = renameStoreLocal(from, to);
+  state.save();
+  // Script v12: la hoja cambia todas las filas de una vez
+  if (state.supportsStores()) state.queueCatalogOp('renameStore', { from, to });
+  renderAll();
+  renderFormStores();
+  return n;
+}
+
+function renderStoresModal() {
+  const list = document.getElementById('storesList');
+  if (!list) return;
+  const sort = ui.storeSort === 'nombre' ? 'nombre' : ui.storeSort === 'compras' ? 'compras' : 'total';
+  document.querySelectorAll('#storesSort [data-sort]').forEach(b => {
+    const on = b.dataset.sort === sort;
+    b.setAttribute('aria-pressed', on);
+    b.classList.toggle('bg-primary', on);
+    b.classList.toggle('text-on-primary', on);
+    b.classList.toggle('bg-surface-container', !on);
+  });
+  const rows = storeStats().sort((a, b) => sort === 'nombre' ? a.nombre.localeCompare(b.nombre, 'es')
+    : sort === 'compras' ? b.n - a.n || b.total - a.total : b.total - a.total);
+  ui.storeRows = rows;
+  const sheetNote = !state.data.googleScriptUrl ? 'Se guardan en este dispositivo.'
+    : state.supportsStores() ? 'Los cambios también se aplican en la hoja (columna Tienda).'
+    : 'Para guardar las tiendas en la hoja, instala el script v12 (Ajustes → Google Sheets).';
+  setText('storesHint', `${rows.length} ${rows.length === 1 ? 'tienda' : 'tiendas'}. Se agregan solas al escribirlas en un gasto. ${sheetNote}`);
+  if (!rows.length) {
+    list.innerHTML = `<p class="text-body-sm text-on-surface-variant text-center py-6">Aún no hay tiendas. Escribe la tienda al registrar un gasto y aparecerá aquí.</p>`;
+    return;
+  }
+  list.innerHTML = rows.map((s, i) => `
+    <div class="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low">
+      <button type="button" data-action="store-movements" data-i="${i}" class="flex-1 min-w-0 text-left flex items-center gap-2" title="Ver sus compras en Movimientos">
+        <span class="w-8 h-8 rounded-full bg-secondary/10 text-secondary flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[18px]">storefront</span></span>
+        <span class="min-w-0">
+          <span class="block text-body-md font-semibold text-on-surface truncate">${escapeHtml(s.nombre)}</span>
+          <span class="block text-[11px] text-on-surface-variant truncate">${s.n} ${s.n === 1 ? 'compra' : 'compras'} · ${state.formatMoney(s.total)}${s.combo?.concepto ? ' · ' + escapeHtml(shortConcept(s.combo.concepto)) : ''}</span>
+        </span>
+      </button>
+      <button type="button" data-action="store-rename" data-i="${i}" aria-label="Renombrar ${escapeHtml(s.nombre)}" class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container shrink-0"><span class="material-symbols-outlined text-[18px]">edit</span></button>
+      <button type="button" data-action="store-delete" data-i="${i}" aria-label="Quitar ${escapeHtml(s.nombre)}" class="w-8 h-8 rounded-full flex items-center justify-center text-error hover:bg-error/10 shrink-0"><span class="material-symbols-outlined text-[18px]">delete</span></button>
+    </div>`).join('');
+}
+
+function openStoreEdit(s) {
+  if (!s) return;
+  ui.storeEditing = s;
+  const input = document.getElementById('storeEditInput');
+  setText('storeEditText', `«${s.nombre}» está en ${s.n} ${s.n === 1 ? 'gasto' : 'gastos'}; todos cambian${state.supportsStores() ? ', en la app y en la hoja' : ''}. Si escribes una tienda que ya existe, se combinan.`);
+  if (input) input.value = s.nombre;
+  openModal('storeEditModal');
+  setTimeout(() => { input?.focus(); input?.select(); }, 60);
+}
+
+function saveStoreEdit() {
+  const s = ui.storeEditing;
+  const input = document.getElementById('storeEditInput');
+  if (!s || !input) return;
+  const raw = input.value.trim().replace(/\s+/g, ' ');
+  if (!raw) { showToast('Escribe el nombre de la tienda', 'error'); input.focus(); return; }
+  if (raw === s.nombre) { closeModal('storeEditModal'); return; }
+  const other = storeStats().find(x => x.key === storeKey(raw) && x.key !== s.key);
+  const to = other ? other.nombre : raw;
+  if (other && !confirm(`«${other.nombre}» ya existe con ${other.n} ${other.n === 1 ? 'compra' : 'compras'}. ¿Combinar «${s.nombre}» con «${other.nombre}»?`)) return;
+  const n = applyStoreChange(s.nombre, to);
+  closeModal('storeEditModal');
+  ui.storeEditing = null;
+  showToast(other ? `«${s.nombre}» combinada con «${to}» (${n} ${n === 1 ? 'gasto' : 'gastos'})` : `Tienda renombrada a «${to}» en ${n} ${n === 1 ? 'gasto' : 'gastos'}`);
+}
+
+function deleteStore(s) {
+  if (!s) return;
+  if (!confirm(`¿Quitar la tienda «${s.nombre}» de ${s.n} ${s.n === 1 ? 'gasto' : 'gastos'}?\n\nLos gastos no se borran: solo quedan sin tienda.`)) return;
+  const n = applyStoreChange(s.nombre, '');
+  showToast(`Tienda «${s.nombre}» quitada de ${n} ${n === 1 ? 'gasto' : 'gastos'}`);
+}
+
+function gotoStoreMovements(s) {
+  if (!s) return;
+  closeModal('storesModal');
+  Object.assign(ui.mov, { type: 'gasto', cat: 'all', concept: 'all', accs: [], period: 'todo', q: s.nombre });
+  const q = document.getElementById('movSearch');
+  if (q) q.value = s.nombre;
+  switchView('movimientos');
 }
 
 // ========================================================

@@ -1,5 +1,5 @@
 /**
- * GastosApp ⇄ Google Sheets (BDGastosApp) — protocolo v10 (catálogo de gastos editable desde la app)
+ * GastosApp ⇄ Google Sheets (BDGastosApp) — protocolo v12 (tienda de cada gasto)
  *
  * Pega este archivo en Extensiones → Apps Script de tu hoja y publícalo como
  * aplicación web (Ejecutar como: tú · Acceso: cualquier usuario).
@@ -22,11 +22,13 @@
  *   renameCatalog       → renombra (o combina con uno existente) en BDGastos y en Registro de Gastos
  *                         ({ from: [macro, sub?, concepto?], to: [mismo nivel] })
  *   deleteCatalog       → quita de BDGastos ({ from: [...] }); se niega si hay gastos con ese nombre
+ *   renameStore         → (v12) cambia la Tienda de todos los gastos con ese nombre ({ from, to });
+ *                         con to vacío la quita (los gastos se conservan)
  *
  * Funciona con rangos normales o con Tablas de Google Sheets: cada columna se
  * ubica por su encabezado (fila 1), así que puedes reordenarlas o agregar otras.
- * Las columnas que falten (ID, Moneda, Monto original, Tasa CAD→COP, Medio de
- * pago) se agregan al final. Los registros nuevos van en la primera fila vacía.
+ * Las columnas que falten (ID, Moneda, Monto original, Tasa CAD→COP, Medio de pago, Cuenta,
+ * Tienda) se agregan al final. Los registros nuevos van en la primera fila vacía.
  *
  * La hoja guarda los montos en CAD:
  *   Valor (CAD)     monto en dólares canadienses (si lo editas a mano, manda este)
@@ -155,7 +157,7 @@ const CONFIG = {
   }
 };
 
-const VERSION = 11;
+const VERSION = 12;
 // Columnas comunes que se ubican por su encabezado: [campo, encabezado, sinónimos]
 const EXTRA_COLUMNS = [
   ['id', 'ID', ['id']],
@@ -163,13 +165,16 @@ const EXTRA_COLUMNS = [
   ['montoOriginal', 'Monto original', ['monto original']],
   ['tasa', 'Tasa CAD→COP', ['tasa cad cop', 'tasa']],
   ['medioPago', 'Medio de pago', ['medio de pago', 'metodo de pago', 'forma de pago']],
-  ['cuenta', 'Cuenta', ['cuenta']]
+  ['cuenta', 'Cuenta', ['cuenta']],
+  // v12: dónde se hizo la compra (solo gastos)
+  ['tienda', 'Tienda', ['tienda', 'comercio', 'lugar de compra']]
 ];
 
 // Columnas comunes de cada tipo: el medio de pago solo aplica a gastos; las transferencias
 // no llevan medio de pago ni cuenta (tienen origen y destino)
 function extrasFor_(type) {
   return EXTRA_COLUMNS.filter(([f]) => {
+    if (f === 'tienda') return type === 'gasto';
     if (type === 'transferencia') return f !== 'medioPago' && f !== 'cuenta';
     return type === 'gasto' || f !== 'medioPago';
   });
@@ -229,6 +234,8 @@ function handle_(body) {
         return json_(deleteRecurring_(body));
       case 'setAccounts':
         return json_(setAccounts_(body));
+      case 'renameStore':
+        return json_(renameStore_(body));
       default:
         return json_({ ok: false, error: 'Acción desconocida: ' + action });
     }
@@ -461,6 +468,8 @@ function list_(type, body) {
     if (medio) rec.medioPago = medio;
     const cuenta = cols.cuenta ? String(get('cuenta') || '').trim() : '';
     if (cuenta) rec.cuenta = cuenta;
+    const tienda = cols.tienda ? String(get('tienda') || '').trim() : '';
+    if (tienda) rec.tienda = tienda;
     if (type === 'transferencia') {
       rec.cuentaOrigen = String(rec.cuentaOrigen || '').trim();
       rec.cuentaDestino = String(rec.cuentaDestino || '').trim();
@@ -535,6 +544,8 @@ function upsert_(body) {
   if (body.paymentType !== undefined && cols.medioPago) writes.push([cols.medioPago, String(body.paymentType || ''), 'Medio de pago']);
   // Cuenta (v8): solo si la app la envía
   if (body.account !== undefined && cols.cuenta) writes.push([cols.cuenta, String(body.account || ''), 'Cuenta']);
+  // Tienda (v12): solo si la app la envía
+  if (body.store !== undefined && cols.tienda) writes.push([cols.tienda, String(body.store || '').trim(), 'Tienda']);
 
   writeRow_(sh, row, writes, isNew);
   return { ok: true, action: 'upsert', id: id, row: row, valorCAD: inCad ? rec.valor : undefined };
@@ -545,6 +556,33 @@ function remove_(body) {
   const row = findRow_(ctx, body.id);
   if (row > 0) ctx.sh.deleteRow(row);
   return { ok: true, action: 'delete', id: String(body.id), deleted: row > 0 };
+}
+
+// ---------- Tiendas (v12) ----------
+
+// Cambia la Tienda de todos los gastos que la tienen (sin importar mayúsculas ni tildes);
+// con `to` vacío la deja en blanco. Devuelve cuántas filas cambió.
+// "Mcdonald's" → "mcdonald s": sin tildes, mayúsculas ni signos (igual que la app)
+function storeKey_(s) {
+  return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function renameStore_(body) {
+  const from = storeKey_(body.from);
+  const to = String(body.to || '').trim();
+  if (!from) return { ok: false, error: 'Falta la tienda' };
+  const ctx = sheet_('gasto');
+  const { sh, cols } = ctx;
+  const last = lastDataRow_(ctx);
+  if (last < 2) return { ok: true, action: 'renameStore', changed: 0 };
+  const range = sh.getRange(2, cols.tienda, last - 1, 1);
+  const values = range.getValues();
+  let changed = 0;
+  values.forEach(r => {
+    if (storeKey_(r[0]) === from && String(r[0]) !== to) { r[0] = to; changed++; }
+  });
+  if (changed) range.setValues(values);
+  return { ok: true, action: 'renameStore', changed: changed };
 }
 
 // ---------- Presupuestos y recurrentes (v7) ----------

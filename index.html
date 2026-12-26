@@ -535,6 +535,17 @@
           <p id="regCuentaHint" class="text-[11px] text-on-surface-variant"></p>
         </div>
 
+        <!-- Tienda (solo gastos): sugerencias de las tiendas ya usadas -->
+        <div id="regTiendaBox" class="w-full bg-surface-container-lowest rounded-xl p-3 shadow-xs space-y-1.5 border border-slate-100">
+          <label class="text-label-md font-semibold text-on-surface-variant block" for="regTienda">Tienda (opcional)</label>
+          <div class="relative flex items-center">
+            <span class="material-symbols-outlined absolute left-3 text-outline text-[18px]">storefront</span>
+            <input id="regTienda" maxlength="60" autocomplete="off" class="w-full h-11 pl-9 pr-3 rounded-lg bg-surface-container-low text-on-surface text-[15px] placeholder:text-outline focus:outline-none focus:bg-surface-container" placeholder="Ej. Costco, Maxi, Tim Hortons" type="text"/>
+          </div>
+          <div id="regTiendaList" class="flex gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1 py-0.5" role="group" aria-label="Tiendas usadas"></div>
+          <p id="regTiendaHint" class="hidden text-[11px] text-secondary"></p>
+        </div>
+
         <!-- Nota / Detalle común -->
         <div class="w-full bg-surface-container-lowest rounded-xl p-3 shadow-xs space-y-1.5 border border-slate-100">
           <label class="text-label-md font-semibold text-on-surface-variant block" for="expenseNote">Nota o descripción (opcional)</label>
@@ -742,7 +753,7 @@
         <!-- Buscador -->
         <div class="relative flex items-center bg-surface-container-lowest rounded-xl shadow-xs px-3 h-11 mt-space-xs">
           <span class="material-symbols-outlined text-outline text-[20px] shrink-0">search</span>
-          <input id="movSearch" aria-label="Buscar movimientos" class="w-full min-w-0 bg-transparent border-0 outline-none text-body-md text-on-surface placeholder:text-outline ml-2" placeholder="Buscar por concepto, nota o categoría…" type="search"/>
+          <input id="movSearch" aria-label="Buscar movimientos" class="w-full min-w-0 bg-transparent border-0 outline-none text-body-md text-on-surface placeholder:text-outline ml-2" placeholder="Buscar por concepto, tienda o nota…" type="search"/>
         </div>
 
         <!-- Filtros: plegados; los activos se ven como etiquetas -->
@@ -975,6 +986,48 @@
       </div>
     </div>
 
+    <!-- Tiendas (desde Ajustes) -->
+    <div id="storesModal" class="modal-overlay fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="storesTitle">
+      <div class="w-full max-w-md bg-surface-container-lowest rounded-2xl p-space-lg shadow-2xl space-y-space-md border border-slate-200 max-h-[90vh] flex flex-col">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
+          <div class="flex items-center gap-2 text-secondary">
+            <span class="material-symbols-outlined text-[24px]">storefront</span>
+            <h3 id="storesTitle" class="font-headline-sm text-on-surface">Tiendas</h3>
+          </div>
+          <button data-action="close-modal" data-modal="storesModal" aria-label="Cerrar" class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-container-low text-on-surface-variant" type="button">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <p id="storesHint" class="text-[12px] text-on-surface-variant shrink-0"></p>
+        <div id="storesSort" class="flex items-center gap-1.5 shrink-0" role="group" aria-label="Ordenar tiendas">
+          <span class="text-[12px] text-on-surface-variant mr-1">Ordenar:</span>
+          <button type="button" data-action="store-sort" data-sort="total" class="px-2.5 py-1 rounded-full text-label-md font-semibold bg-surface-container">Más gasto</button>
+          <button type="button" data-action="store-sort" data-sort="compras" class="px-2.5 py-1 rounded-full text-label-md font-semibold bg-surface-container">Más compras</button>
+          <button type="button" data-action="store-sort" data-sort="nombre" class="px-2.5 py-1 rounded-full text-label-md font-semibold bg-surface-container">A–Z</button>
+        </div>
+        <div id="storesList" class="space-y-1.5 overflow-y-auto -mx-1 px-1"></div>
+      </div>
+    </div>
+
+    <!-- Renombrar tienda -->
+    <div id="storeEditModal" class="modal-overlay fixed inset-0 z-[60] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="storeEditTitle">
+      <div class="w-full max-w-sm bg-surface-container-lowest rounded-2xl p-space-lg shadow-2xl space-y-space-md border border-slate-200">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div class="flex items-center gap-2 text-secondary">
+            <span class="material-symbols-outlined text-[24px]">edit</span>
+            <h3 id="storeEditTitle" class="font-headline-sm text-on-surface">Renombrar tienda</h3>
+          </div>
+          <button data-action="close-modal" data-modal="storeEditModal" aria-label="Cerrar" class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-container-low text-on-surface-variant" type="button">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <p id="storeEditText" class="text-[12px] text-on-surface-variant"></p>
+        <label class="sr-only" for="storeEditInput">Nombre nuevo</label>
+        <input id="storeEditInput" maxlength="60" autocomplete="off" type="text" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200 outline-none focus:ring-2 focus:ring-secondary"/>
+        <button id="storeEditSave" type="button" class="w-full h-11 bg-primary hover:bg-tertiary text-on-primary rounded-xl font-label-md font-semibold">Guardar</button>
+      </div>
+    </div>
+
     <!-- Nuevo concepto de gasto -->
     <div id="categoryModal" class="modal-overlay fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="categoryModalTitle">
       <div class="w-full max-w-sm bg-surface-container-lowest rounded-2xl p-space-lg shadow-2xl space-y-space-md border border-slate-200">
@@ -1163,6 +1216,10 @@
         <button type="button" data-action="open-catalog" class="w-full h-10 bg-surface-container text-on-surface hover:bg-surface-container-high rounded-xl font-label-md font-semibold transition-colors flex items-center justify-center gap-1.5">
           <span class="material-symbols-outlined text-[18px] text-secondary">category</span>
           Categorías y conceptos de gastos
+        </button>
+        <button type="button" data-action="open-stores" class="w-full h-10 bg-surface-container text-on-surface hover:bg-surface-container-high rounded-xl font-label-md font-semibold transition-colors flex items-center justify-center gap-1.5">
+          <span class="material-symbols-outlined text-[18px] text-secondary">storefront</span>
+          Tiendas
         </button>
         <button type="button" data-action="open-recurring" class="w-full h-10 bg-surface-container text-on-surface hover:bg-surface-container-high rounded-xl font-label-md font-semibold transition-colors flex items-center justify-center gap-1.5">
           <span class="material-symbols-outlined text-[18px] text-secondary">event_repeat</span>
