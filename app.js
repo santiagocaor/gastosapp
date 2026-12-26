@@ -552,6 +552,8 @@ class AppState {
     if (!d.currency) d.currency = { ...DEFAULT_STATE.currency };
     if (typeof d.googleScriptUrl !== 'string') d.googleScriptUrl = '';
     if (typeof d.sheetsToken !== 'string') d.sheetsToken = '';
+    // Tiendas creadas desde Ajustes que aún no tienen compras (solo en este dispositivo)
+    if (!Array.isArray(d.tiendasExtra)) d.tiendasExtra = [];
     if (![0, 1, 2].includes(d.sheetsProtocol)) d.sheetsProtocol = 0;
     if (!Array.isArray(d.pendingDeletes)) d.pendingDeletes = [];
     if (typeof d.lastPull !== 'number') d.lastPull = 0;
@@ -1827,6 +1829,7 @@ function initActions() {
         openModal('storesModal');
         break;
       case 'store-rename': openStoreEdit(ui.storeRows?.[Number(d.i)]); break;
+      case 'store-new': openStoreEdit({ nueva: true, nombre: '' }); break;
       case 'store-delete': deleteStore(ui.storeRows?.[Number(d.i)]); break;
       case 'store-movements': gotoStoreMovements(ui.storeRows?.[Number(d.i)]); break;
       case 'store-sort': ui.storeSort = d.sort; renderStoresModal(); break;
@@ -5492,6 +5495,11 @@ function storeStats() {
     if (fecha >= c.last) c.last = fecha;
     s.combos.set(ck, c);
   });
+  // Tiendas creadas a mano: aparecen hasta que tengan su primera compra
+  (state.data.tiendasExtra || []).forEach(nombre => {
+    const key = storeKey(nombre);
+    if (key && !map.has(key)) map.set(key, { key, nombre, n: 0, total: 0, last: '', score: 0, combos: new Map() });
+  });
   return [...map.values()].map(s => {
     const combo = [...s.combos.values()].sort((a, b) => b.n - a.n || (b.last > a.last ? 1 : b.last < a.last ? -1 : 0))[0];
     delete s.combos;
@@ -5577,9 +5585,14 @@ function renameStoreLocal(from, to) {
 
 function applyStoreChange(from, to) {
   const n = renameStoreLocal(from, to);
+  // Tienda creada a mano (sin compras): se renombra o se quita de la lista
+  const fk = storeKey(from);
+  const extras = (state.data.tiendasExtra || []).filter(x => storeKey(x) !== fk);
+  if (to && n === 0) extras.push(to);
+  state.data.tiendasExtra = extras.filter((x, i, a) => a.findIndex(y => storeKey(y) === storeKey(x)) === i);
   state.save();
   // Script v12: la hoja cambia todas las filas de una vez
-  if (state.supportsStores()) state.queueCatalogOp('renameStore', { from, to });
+  if (n > 0 && state.supportsStores()) state.queueCatalogOp('renameStore', { from, to });
   renderAll();
   renderFormStores();
   return n;
@@ -5602,7 +5615,7 @@ function renderStoresModal() {
   const sheetNote = !state.data.googleScriptUrl ? 'Se guardan en este dispositivo.'
     : state.supportsStores() ? 'Los cambios también se aplican en la hoja (columna Tienda).'
     : 'Para guardar las tiendas en la hoja, instala el script v12 (Ajustes → Google Sheets).';
-  setText('storesHint', `${rows.length} ${rows.length === 1 ? 'tienda' : 'tiendas'}. Se agregan solas al escribirlas en un gasto. ${sheetNote}`);
+  setText('storesHint', `${rows.length} ${rows.length === 1 ? 'tienda' : 'tiendas'}. También se agregan solas al escribirlas en un gasto. ${sheetNote}`);
   if (!rows.length) {
     list.innerHTML = `<p class="text-body-sm text-on-surface-variant text-center py-6">Aún no hay tiendas. Escribe la tienda al registrar un gasto y aparecerá aquí.</p>`;
     return;
@@ -5613,7 +5626,7 @@ function renderStoresModal() {
         <span class="w-8 h-8 rounded-full bg-secondary/10 text-secondary flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[18px]">storefront</span></span>
         <span class="min-w-0">
           <span class="block text-body-md font-semibold text-on-surface truncate">${escapeHtml(s.nombre)}</span>
-          <span class="block text-[11px] text-on-surface-variant truncate">${s.n} ${s.n === 1 ? 'compra' : 'compras'} · ${state.formatMoney(s.total)}${s.combo?.concepto ? ' · ' + escapeHtml(shortConcept(s.combo.concepto)) : ''}</span>
+          <span class="block text-[11px] text-on-surface-variant truncate">${s.n ? `${s.n} ${s.n === 1 ? 'compra' : 'compras'} · ${state.formatMoney(s.total)}${s.combo?.concepto ? ' · ' + escapeHtml(shortConcept(s.combo.concepto)) : ''}` : 'Sin compras aún'}</span>
         </span>
       </button>
       <button type="button" data-action="store-rename" data-i="${i}" aria-label="Renombrar ${escapeHtml(s.nombre)}" class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container shrink-0"><span class="material-symbols-outlined text-[18px]">edit</span></button>
@@ -5625,8 +5638,16 @@ function openStoreEdit(s) {
   if (!s) return;
   ui.storeEditing = s;
   const input = document.getElementById('storeEditInput');
-  setText('storeEditText', `«${s.nombre}» está en ${s.n} ${s.n === 1 ? 'gasto' : 'gastos'}; todos cambian${state.supportsStores() ? ', en la app y en la hoja' : ''}. Si escribes una tienda que ya existe, se combinan.`);
-  if (input) input.value = s.nombre;
+  setText('storeEditTitle', s.nueva ? 'Nueva tienda' : 'Renombrar tienda');
+  setText('storeEditText', s.nueva
+    ? 'Aparecerá en las sugerencias al registrar un gasto. Hasta su primera compra se guarda solo en este dispositivo; después pasa a la hoja con el gasto.'
+    : s.n
+      ? `«${s.nombre}» está en ${s.n} ${s.n === 1 ? 'gasto' : 'gastos'}; todos cambian${state.supportsStores() ? ', en la app y en la hoja' : ''}. Si escribes una tienda que ya existe, se combinan.`
+      : `«${s.nombre}» aún no tiene compras.`);
+  if (input) {
+    input.value = s.nombre || '';
+    input.placeholder = s.nueva ? 'Ej. IKEA' : '';
+  }
   openModal('storeEditModal');
   setTimeout(() => { input?.focus(); input?.select(); }, 60);
 }
@@ -5637,6 +5658,18 @@ function saveStoreEdit() {
   if (!s || !input) return;
   const raw = input.value.trim().replace(/\s+/g, ' ');
   if (!raw) { showToast('Escribe el nombre de la tienda', 'error'); input.focus(); return; }
+  if (s.nueva) {
+    const existing = storeStats().find(x => x.key === storeKey(raw));
+    if (existing) { showToast(`«${existing.nombre}» ya está en la lista`, 'info'); input.focus(); return; }
+    state.data.tiendasExtra = [...(state.data.tiendasExtra || []), raw];
+    state.save();
+    closeModal('storeEditModal');
+    ui.storeEditing = null;
+    renderStoresModal();
+    renderFormStores();
+    showToast(`Tienda «${raw}» agregada`);
+    return;
+  }
   if (raw === s.nombre) { closeModal('storeEditModal'); return; }
   const other = storeStats().find(x => x.key === storeKey(raw) && x.key !== s.key);
   const to = other ? other.nombre : raw;
@@ -5644,11 +5677,18 @@ function saveStoreEdit() {
   const n = applyStoreChange(s.nombre, to);
   closeModal('storeEditModal');
   ui.storeEditing = null;
-  showToast(other ? `«${s.nombre}» combinada con «${to}» (${n} ${n === 1 ? 'gasto' : 'gastos'})` : `Tienda renombrada a «${to}» en ${n} ${n === 1 ? 'gasto' : 'gastos'}`);
+  showToast(other ? `«${s.nombre}» combinada con «${to}»${n ? ` (${n} ${n === 1 ? 'gasto' : 'gastos'})` : ''}`
+    : n ? `Tienda renombrada a «${to}» en ${n} ${n === 1 ? 'gasto' : 'gastos'}` : `Tienda renombrada a «${to}»`);
 }
 
 function deleteStore(s) {
   if (!s) return;
+  if (!s.n) {
+    if (!confirm(`¿Eliminar la tienda «${s.nombre}»? Aún no tiene compras.`)) return;
+    applyStoreChange(s.nombre, '');
+    showToast(`Tienda «${s.nombre}» eliminada`);
+    return;
+  }
   if (!confirm(`¿Quitar la tienda «${s.nombre}» de ${s.n} ${s.n === 1 ? 'gasto' : 'gastos'}?\n\nLos gastos no se borran: solo quedan sin tienda.`)) return;
   const n = applyStoreChange(s.nombre, '');
   showToast(`Tienda «${s.nombre}» quitada de ${n} ${n === 1 ? 'gasto' : 'gastos'}`);
