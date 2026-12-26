@@ -1895,6 +1895,18 @@ function initActions() {
       case 'save-account-start': saveAccountStart(d.account); break;
       case 'adjust-account': adjustAccount(d.account); break;
       case 'open-transfer': openTransferModal(d.account); break;
+      case 'pay-card': openCardPayment(d.account); break;
+      case 'convert-payment': openPaymentConversion(d.id); break;
+      case 'not-payment': markNotPayment(d.id); break;
+      case 'open-bank-check': openBankCheck(); break;
+      case 'save-bank-check': saveBankCheck(); break;
+      case 'toggle-owner': {
+        const closed = accOwnersClosed();
+        if (closed.has(d.owner)) closed.delete(d.owner); else closed.add(d.owner);
+        localStorage.setItem(ACC_OWNERS_KEY, JSON.stringify([...closed]));
+        renderAccountsView();
+        break;
+      }
       case 'save-transfer': saveTransfer(); break;
       case 'delete-transfer': deleteItem('transferencia', d.id); break;
       case 'open-recurring':
@@ -2561,16 +2573,24 @@ function accountRowsHtml(acc) {
     : `<span class="w-10 h-10 rounded-full ${credit ? 'bg-error-container/50 text-error' : acc.tipo === 'efectivo' ? 'bg-secondary-container/60 text-secondary' : 'bg-primary/10 text-primary'} flex items-center justify-center shrink-0">
         <span class="material-symbols-outlined text-[20px]">${t.icon}</span>
       </span>`;
-  const ajusteChip = ajustes.length
-    ? `<span class="text-[11px] text-error font-semibold truncate" title="Corregiste el saldo de esta cuenta a mano (botón Ajustar) por este monto">Saldo corregido ${ajusteTotal < 0 ? '−' : '+'}${formatCurrency(Math.abs(ajusteTotal), 'CAD')}</span>`
+  const ajusteText = ajustes.length
+    ? `Ajustes a mano: ${ajusteTotal < 0 ? '−' : '+'}${formatCurrency(Math.abs(ajusteTotal), 'CAD')} (${ajustes.length})`
     : '';
+  const lastCheck = accountLastCheck(acc, movs);
+  // Este mes: en crédito, lo cargado (compras) y lo pagado; en débito, lo que entró y salió
+  const mk = currentMonthKey();
+  const monthMovs = movs.filter(m => String(m.item.fecha || '').slice(0, 7) === mk && m.item.cuentaOrigen !== AJUSTE_SALDO && m.item.cuentaDestino !== AJUSTE_SALDO);
+  const plus = monthMovs.filter(m => m.signed > 0).reduce((a, m) => a + m.signed, 0);
+  const minus = monthMovs.filter(m => m.signed < 0).reduce((a, m) => a - m.signed, 0);
+  const nCompras = monthMovs.filter(m => m.kind === 'gasto').length;
   const head = `
     <button type="button" data-action="toggle-account" data-account="${escapeHtml(acc.nombre)}" class="w-full flex items-center justify-between gap-3 p-3 text-left" aria-expanded="${open}">
       <span class="flex items-center gap-3 min-w-0">
         ${badge}
         <span class="flex flex-col min-w-0">
           <span class="text-body-md font-semibold text-on-surface truncate">${escapeHtml(accountShortName(acc.nombre))}</span>
-          <span class="text-[11px] text-on-surface-variant truncate">${t.label} · ${movs.length} mov.</span>${ajusteChip}
+          <span class="text-[11px] text-on-surface-variant truncate">${t.label} · ${movs.length} movimiento${movs.length === 1 ? '' : 's'}</span>
+          <span class="text-[11px] text-on-surface-variant truncate">${checkAgeHtml(lastCheck)}</span>
         </span>
       </span>
       <span class="flex items-center gap-1 shrink-0">
@@ -2582,9 +2602,18 @@ function accountRowsHtml(acc) {
       </span>
     </button>`;
   const edge = bank ? ` style="border-left:4px solid ${bank.bg}"` : '';
-  if (!open) return `<div class="bg-surface-container-lowest rounded-xl shadow-xs overflow-hidden"${edge}>${head}</div>`;
+  // Tarjeta de crédito: lo cargado este mes y el botón para pagarla, siempre a la vista
+  const payRow = credit ? `
+    <div class="flex items-center justify-between gap-2 px-3 pb-2.5 -mt-1">
+      <span class="text-[12px] text-on-surface-variant min-w-0 truncate">Este mes: <b class="text-on-surface">${formatCurrency(plus, 'CAD')}</b> en ${nCompras} compra${nCompras === 1 ? '' : 's'}${minus > 0.004 ? ` · pagado ${formatCurrency(minus, 'CAD')}` : ''}</span>
+      ${bal > 0.004 ? `<button type="button" data-action="pay-card" data-account="${escapeHtml(acc.nombre)}" class="shrink-0 h-8 px-3 rounded-lg bg-primary text-on-primary text-label-md font-semibold flex items-center gap-1"><span class="material-symbols-outlined text-[16px]">payments</span>Pagar</button>` : ''}
+    </div>` : '';
+  if (!open) return `<div class="bg-surface-container-lowest rounded-xl shadow-xs overflow-hidden"${edge}>${head}${payRow}</div>`;
 
+  let lastDay = '';
   const rows = movs.slice(0, 30).map(({ kind, item, signed }) => {
+    const dayHead = item.fecha !== lastDay ? `<p class="text-[11px] font-semibold text-on-surface-variant pt-2 first-letter:uppercase">${escapeHtml(dayLabel(item.fecha))}</p>` : '';
+    lastDay = item.fecha;
     const shown = credit ? -signed : signed; // en crédito, pagar (reduce deuda) se ve en positivo
     const title = kind === 'gasto' ? shortConcept(item.concepto) || item.subcategoria
       : kind === 'ingreso' ? shortConcept(item.concepto) || item.tipoIngreso
@@ -2596,11 +2625,11 @@ function accountRowsHtml(acc) {
       ? `<button type="button" data-action="delete-transfer" data-id="${escapeHtml(item.id)}" aria-label="Eliminar" class="p-1 rounded-full text-on-surface-variant hover:text-error"><span class="material-symbols-outlined text-[16px]">delete</span></button>`
       : '';
     const pending = item.synced === false && state.data.googleScriptUrl ? `<span class="material-symbols-outlined text-[13px] text-outline align-middle" title="Pendiente de enviar a Google Sheets">cloud_off</span>` : '';
-    return `
+    return `${dayHead}
       <div class="flex items-center justify-between gap-2 py-1.5 border-t border-slate-100 ${isTransfer ? '' : 'cursor-pointer'}" ${isTransfer ? '' : `role="button" data-action="edit" data-type="${kind}" data-id="${escapeHtml(item.id)}"`}>
         <span class="flex flex-col min-w-0">
           <span class="text-body-sm text-on-surface truncate">${isTransfer ? `<span class="material-symbols-outlined text-[14px] align-middle text-outline">${title === AJUSTE_SALDO ? 'tune' : 'swap_horiz'}</span> ` : ''}${escapeHtml(title)} ${pending}</span>
-          <span class="text-[11px] text-on-surface-variant">${escapeHtml(formatDisplayDate(item.fecha))}${item.nota ? ` · ${escapeHtml(item.nota)}` : ''}</span>
+          ${item.nota ? `<span class="text-[11px] text-on-surface-variant truncate">${escapeHtml(item.nota)}</span>` : ''}
         </span>
         <span class="flex items-center gap-1 shrink-0">
           <span class="text-body-sm font-semibold ${shown < 0 ? 'text-on-surface' : 'text-secondary'} whitespace-nowrap">${shown < 0 ? '-' : '+'}${formatCurrency(Math.abs(shown), 'CAD')}</span>
@@ -2612,7 +2641,7 @@ function accountRowsHtml(acc) {
   const since = !fd ? 'desde el primer registro' : /^(hoy|ayer)$/i.test(fd) ? `desde ${fd.toLowerCase()}` : `desde el ${fd}`;
   return `
     <div class="bg-surface-container-lowest rounded-xl shadow-xs overflow-hidden"${edge}>
-      ${head}
+      ${head}${payRow}
       <div class="px-3 pb-3 space-y-3">
         <div class="bg-surface-container-low rounded-lg p-2.5 space-y-2">
           <span class="text-[12px] font-semibold text-on-surface block">${credit ? 'Deuda inicial' : 'Saldo inicial'} (CAD) al empezar el día</span>
@@ -2629,19 +2658,26 @@ function accountRowsHtml(acc) {
             <input type="number" inputmode="decimal" step="any" data-account-real="${escapeHtml(acc.nombre)}" placeholder="${Math.abs(bal).toFixed(2)}" class="flex-1 min-w-0 h-9 px-2 rounded-lg bg-surface-container-lowest border border-slate-200 text-body-sm" aria-label="${credit ? 'Deuda real' : 'Saldo real'}"/>
             <button type="button" data-action="adjust-account" data-account="${escapeHtml(acc.nombre)}" class="h-9 px-3 rounded-lg bg-primary text-on-primary text-label-md font-semibold">Ajustar</button>
           </div>
-          <p class="text-[11px] text-on-surface-variant">Escribe ${credit ? 'lo que debes hoy según el banco' : 'el saldo de hoy según el banco'}; la diferencia no cuenta como gasto.</p>
+          <p class="text-[11px] text-on-surface-variant">Escribe ${credit ? 'lo que debes hoy según el banco' : 'el saldo de hoy según el banco'}; la diferencia no cuenta como gasto.${ajusteText ? ` ${escapeHtml(ajusteText)}.` : ''}</p>
         </div>
         <div class="flex gap-2">
-          <button type="button" data-action="open-transfer" data-account="${escapeHtml(acc.nombre)}" class="flex-1 h-9 rounded-lg border border-outline-variant text-label-md font-semibold text-secondary flex items-center justify-center gap-1"><span class="material-symbols-outlined text-[18px]">swap_horiz</span>${credit ? 'Pagar tarjeta' : 'Transferir'}</button>
+          ${credit ? '' : `<button type="button" data-action="open-transfer" data-account="${escapeHtml(acc.nombre)}" class="flex-1 h-9 rounded-lg border border-outline-variant text-label-md font-semibold text-secondary flex items-center justify-center gap-1"><span class="material-symbols-outlined text-[18px]">swap_horiz</span>Transferir</button>`}
           <button type="button" data-action="goto-account-movements" data-account="${escapeHtml(acc.nombre)}" class="flex-1 h-9 rounded-lg border border-outline-variant text-label-md font-semibold text-on-surface-variant flex items-center justify-center gap-1"><span class="material-symbols-outlined text-[18px]">receipt_long</span>Ver en Movimientos</button>
         </div>
         <div>
-          <span class="text-[12px] font-semibold text-on-surface block mb-0.5">Movimientos ${since}</span>
+          <span class="text-[12px] font-semibold text-on-surface block">Movimientos ${since}</span>
+          <span class="text-[11px] text-on-surface-variant block">Este mes: ${credit ? `cargado <b class="text-on-surface">${formatCurrency(plus, 'CAD')}</b> · pagado <b class="text-secondary">${formatCurrency(minus, 'CAD')}</b>` : `entró <b class="text-secondary">${formatCurrency(plus, 'CAD')}</b> · salió <b class="text-on-surface">${formatCurrency(minus, 'CAD')}</b>`}</span>
           ${rows || '<p class="text-body-sm text-on-surface-variant py-1">Aún no hay movimientos en esta cuenta.</p>'}
           ${movs.length > 30 ? `<p class="text-[11px] text-outline pt-1">Se muestran los 30 más recientes.</p>` : ''}
         </div>
       </div>
     </div>`;
+}
+
+// Bloques por persona plegados (se recuerdan en este dispositivo)
+const ACC_OWNERS_KEY = 'gastosapp_acc_owners_closed';
+function accOwnersClosed() {
+  try { return new Set(JSON.parse(localStorage.getItem(ACC_OWNERS_KEY) || '[]')); } catch { return new Set(); }
 }
 
 function renderAccountsView() {
@@ -2650,6 +2686,8 @@ function renderAccountsView() {
   const accounts = state.accounts();
   const { disponible, deuda, neto } = state.accountsTotals();
   setText('accDisponible', formatCurrency(disponible, 'CAD'));
+  const dispEl = document.getElementById('accDisponible');
+  if (dispEl) dispEl.className = `text-label-lg font-bold ${disponible < -0.004 ? 'text-red-300' : 'text-secondary-fixed'}`;
   setText('accDeuda', formatCurrency(deuda, 'CAD'));
   setText('accNeto', formatCurrency(neto, 'CAD'));
 
@@ -2666,22 +2704,25 @@ function renderAccountsView() {
       return { ...b, accs, disp, debt, neto: disp - debt, hasCredit: accs.some(a => a.tipo === 'credito') };
     });
   const money = v => `${v < -0.004 ? '−' : ''}${formatCurrency(Math.abs(v), 'CAD')}`;
+  const closed = accOwnersClosed();
   list.innerHTML = blocks.map(b => `
       <div class="space-y-2">
-        <div class="flex items-center justify-between gap-2 px-1 pt-1">
+        <button type="button" data-action="toggle-owner" data-owner="${escapeHtml(b.title)}" aria-expanded="${!closed.has(b.title)}" class="w-full flex items-center justify-between gap-2 px-1 pt-1 text-left">
           <span class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-[20px] text-on-surface-variant shrink-0 transition-transform ${closed.has(b.title) ? '' : 'rotate-90'}">chevron_right</span>
             <span class="w-7 h-7 rounded-full ${b.shared ? 'bg-secondary-container/60 text-secondary' : 'bg-primary-container text-on-primary'} flex items-center justify-center shrink-0 text-[13px] font-bold">
               ${b.shared ? '<span class="material-symbols-outlined text-[16px]">group</span>' : escapeHtml(b.title.charAt(0).toUpperCase())}
             </span>
-            <span class="text-label-lg font-bold text-on-surface truncate">${escapeHtml(b.title)}</span>
+            <span class="text-label-lg font-bold text-on-surface shrink-0">${escapeHtml(b.title)}</span>
           </span>
-          <span class="flex flex-col items-end leading-tight shrink-0">
+          <span class="flex flex-col items-end leading-tight min-w-0 text-right">
             <span class="text-label-md font-bold ${b.neto < -0.004 ? 'text-error' : 'text-secondary'}">${money(b.neto)}</span>
             ${b.hasCredit ? `<span class="text-[11px] text-on-surface-variant">Disponible ${money(b.disp)} · Deuda ${money(b.debt)}</span>` : ''}
           </span>
-        </div>
-        ${b.accs.map(accountRowsHtml).join('')}
+        </button>
+        ${closed.has(b.title) ? '' : b.accs.map(accountRowsHtml).join('')}
       </div>`).join('');
+  renderCardPayments();
 
   const out = state.movementsOutsideAccounts();
   const note = document.getElementById('accNote');
@@ -2782,12 +2823,22 @@ function adjustAccount(nombre) {
     showToast(`Escribe ${acc?.tipo === 'credito' ? 'la deuda real' : 'el saldo real'}`, 'error');
     return;
   }
-  const actual = state.accountBalance(acc.nombre);
-  const diff = Math.round((real - actual) * 100) / 100;
-  if (Math.abs(diff) < 0.005) {
+  markAccountChecked(acc.nombre);
+  const diff = adjustAccountTo(acc, real);
+  if (diff === 0) {
     showToast('El saldo ya coincide; no hace falta ajustar', 'info');
+    renderAll();
     return;
   }
+  renderAll();
+  showToast(`Ajuste de ${diff > 0 ? '+' : '-'}${formatCurrency(Math.abs(diff), 'CAD')} en ${accountShortName(acc.nombre)}`);
+}
+
+// Registra el ajuste para que el saldo de la app quede en `real`. Devuelve la diferencia (0 si ya coincidía).
+function adjustAccountTo(acc, real) {
+  const actual = state.accountBalance(acc.nombre);
+  const diff = Math.round((real - actual) * 100) / 100;
+  if (Math.abs(diff) < 0.005) return 0;
   // Débito/efectivo: subir el saldo = entra dinero. Crédito: subir la deuda = sale de la tarjeta.
   const entra = acc.tipo === 'credito' ? diff < 0 : diff > 0;
   const monto = Math.abs(diff);
@@ -2802,8 +2853,7 @@ function adjustAccount(nombre) {
     cuentaDestino: entra ? acc.nombre : AJUSTE_SALDO,
     nota: `Saldo de la app ${formatCurrency(actual, 'CAD')} → real ${formatCurrency(real, 'CAD')}`
   }).then(() => renderAll());
-  renderAll();
-  showToast(`Ajuste de ${diff > 0 ? '+' : '-'}${formatCurrency(monto, 'CAD')} en ${accountShortName(acc.nombre)}`);
+  return diff;
 }
 
 function fillTransferSelects(origen) {
@@ -2831,6 +2881,10 @@ function fillTransferSelects(origen) {
 }
 
 function openTransferModal(origen) {
+  ui.convertGasto = null;
+  setText('transferTitle', 'Transferir entre cuentas');
+  setText('trHint', 'Mueve dinero entre tus cuentas o paga una tarjeta de crédito. No cuenta como gasto ni como ingreso.');
+  setText('trSaveBtn', 'Guardar transferencia');
   fillTransferSelects(origen);
   const amt = document.getElementById('trMonto');
   const fecha = document.getElementById('trFecha');
@@ -2869,8 +2923,173 @@ function saveTransfer() {
     }
   });
   closeModal('transferModal');
+  const convertId = ui.convertGasto;
+  ui.convertGasto = null;
+  if (convertId && state.find('gasto', convertId)) {
+    // Era un pago de tarjeta registrado como gasto: queda la transferencia y se quita el gasto
+    const sheetNote = state.data.googleScriptUrl && !state.isFullSync() && state.find('gasto', convertId).synced === true;
+    state.deleteMovement('gasto', convertId);
+    if (state.isFullSync() && state.data.pendingDeletes.length > 0) state.resendPending().then(() => renderAll());
+    renderAll();
+    showToast(sheetNote ? 'Convertido en pago de tarjeta (borra el gasto a mano en Google Sheets)' : `Convertido en pago de tarjeta de ${formatCurrency(val, 'CAD')}: ya no cuenta como gasto`);
+    return;
+  }
   renderAll();
   showToast(`Transferencia de ${formatCurrency(val, 'CAD')} registrada`);
+}
+
+// ---- Pagos de tarjeta registrados como gasto --------------------------------
+// Un gasto de «Tarjetas de crédito» pagado desde una débito (o sin cuenta) suele ser el pago de
+// la tarjeta: las compras ya se contaron como gasto, así que se cuentan dos veces y la deuda de
+// la tarjeta no baja. Los intereses que cobra el banco se cargan a la propia tarjeta (cuenta de
+// crédito), así que esos no aparecen aquí.
+const NOT_PAYMENT_KEY = 'gastosapp_not_card_payment';
+function notPaymentIds() {
+  try { return new Set(JSON.parse(localStorage.getItem(NOT_PAYMENT_KEY) || '[]')); } catch { return new Set(); }
+}
+function cardPaymentSuspects() {
+  const no = notPaymentIds();
+  return state.data.gastos.filter(g => {
+    if (no.has(g.id) || !/tarjeta/.test(normalizeText(g.subcategoria))) return false;
+    const acc = state.account(g.cuenta);
+    return !acc || acc.tipo !== 'credito';
+  }).sort(sortMovements);
+}
+function markNotPayment(id) {
+  const no = notPaymentIds();
+  no.add(id);
+  localStorage.setItem(NOT_PAYMENT_KEY, JSON.stringify([...no]));
+  renderAccountsView();
+  showToast('Queda como gasto');
+}
+// La tarjeta que probablemente se pagó: la del banco que nombra el concepto o la nota
+function guessPaymentCard(g) {
+  const bank = bankOf(`${g.concepto || ''} ${g.nota || ''}`);
+  if (!bank) return null;
+  const credits = state.accounts().filter(a => a.tipo === 'credito' && bankOf(a.nombre) === bank);
+  const owner = state.account(g.cuenta)?.titular;
+  return credits.find(a => a.titular === owner) || credits[0] || null;
+}
+function renderCardPayments() {
+  const box = document.getElementById('accPayments');
+  const list = document.getElementById('accPaymentsList');
+  if (!box || !list) return;
+  const items = cardPaymentSuspects();
+  box.classList.toggle('hidden', !items.length);
+  if (!items.length) { list.innerHTML = ''; return; }
+  setText('accPaymentsTitle', `¿${items.length === 1 ? 'Un pago' : `${items.length} pagos`} de tarjeta registrado${items.length === 1 ? '' : 's'} como gasto?`);
+  list.innerHTML = items.map(g => {
+    const card = guessPaymentCard(g);
+    return `
+      <div class="rounded-lg bg-surface-container-lowest p-2.5 space-y-2 shadow-xs">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-body-sm font-semibold text-on-surface truncate">${escapeHtml(shortConcept(g.concepto) || g.subcategoria)}</p>
+            <p class="text-[11px] text-on-surface-variant flex items-center gap-1 min-w-0">${escapeHtml(dayLabel(g.fecha))} · ${g.cuenta ? accountChip(g.cuenta) : 'sin cuenta'}${g.nota ? ` · <span class="truncate">${escapeHtml(g.nota)}</span>` : ''}</p>
+          </div>
+          <span class="text-body-sm font-bold text-on-surface whitespace-nowrap">${formatCurrency(itemCAD(g), 'CAD')}</span>
+        </div>
+        <div class="flex gap-2">
+          <button type="button" data-action="convert-payment" data-id="${escapeHtml(g.id)}" class="flex-1 h-9 rounded-lg bg-primary text-on-primary text-label-md font-semibold">Fue un pago${card ? ` a ${escapeHtml(accountChipText(card.nombre))}` : ''}</button>
+          <button type="button" data-action="not-payment" data-id="${escapeHtml(g.id)}" class="h-9 px-3 rounded-lg border border-outline-variant text-label-md font-semibold text-on-surface-variant">Es un gasto</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+// Abre la transferencia con los datos del gasto; al guardarla, el gasto se quita
+function openPaymentConversion(id) {
+  const g = state.find('gasto', id);
+  if (!g) return;
+  const from = state.account(g.cuenta);
+  const debit = from && from.tipo !== 'credito' ? from : null;
+  // Sin banco en el concepto: una tarjeta de crédito del mismo titular, o la primera que haya
+  const credits = state.accounts().filter(a => a.tipo === 'credito');
+  const card = guessPaymentCard(g) || credits.find(a => a.titular === debit?.titular) || credits[0] || null;
+  openTransferModal(card ? card.nombre : undefined);
+  const set = (elId, v) => { const el = document.getElementById(elId); if (el && v !== undefined) el.value = v; };
+  if (debit) set('trOrigen', debit.nombre);
+  if (card) set('trDestino', card.nombre);
+  set('trMonto', Math.round(itemCAD(g) * 100) / 100);
+  set('trFecha', isIsoDate(g.fecha) ? g.fecha : localISODate());
+  set('trNota', [`Pago de tarjeta (antes gasto «${shortConcept(g.concepto)}»)`, g.moneda === 'COP' ? `${formatCurrency(g.valor, 'COP')} COP` : '', g.nota].filter(Boolean).join(' · ').slice(0, 200));
+  ui.convertGasto = id;
+  setText('transferTitle', 'Convertir en pago de tarjeta');
+  setText('trHint', `Revisa de qué cuenta salió y qué tarjeta pagaste. Al guardar, el gasto de ${formatCurrency(itemCAD(g), 'CAD')} se quita (también de Google Sheets) y queda como transferencia: la deuda de la tarjeta baja y no cuenta como gasto.`);
+  setText('trSaveBtn', 'Convertir en pago');
+}
+
+// Pagar una tarjeta: la transferencia con la tarjeta como destino y su deuda como monto
+function openCardPayment(nombre) {
+  const acc = state.account(nombre);
+  if (!acc) return;
+  openTransferModal(acc.nombre);
+  const debt = state.accountBalance(acc.nombre);
+  const amt = document.getElementById('trMonto');
+  if (amt && debt > 0.004) amt.value = Math.round(debt * 100) / 100;
+  const nota = document.getElementById('trNota');
+  if (nota) nota.value = 'Pago de la tarjeta';
+  setText('transferTitle', `Pagar ${accountChipText(acc.nombre)}`);
+  setText('trHint', 'El pago no es un gasto (las compras ya se contaron): baja la deuda de la tarjeta y el saldo de la cuenta de origen. El monto sugerido es toda la deuda; cámbialo si pagas menos.');
+  setText('trSaveBtn', 'Registrar pago');
+}
+
+// ---- Revisión con el banco ---------------------------------------------------
+const ACC_CHECKED_KEY = 'gastosapp_acc_checked';
+function accountsChecked() {
+  try { return JSON.parse(localStorage.getItem(ACC_CHECKED_KEY) || '{}') || {}; } catch { return {}; }
+}
+function markAccountChecked(nombre) {
+  const m = accountsChecked();
+  m[normalizeText(nombre).trim()] = localISODate();
+  localStorage.setItem(ACC_CHECKED_KEY, JSON.stringify(m));
+}
+// Última vez que el saldo de la cuenta se comparó con el banco: saldo inicial, ajuste o revisión
+function accountLastCheck(acc, movs) {
+  const dates = [isIsoDate(acc.fecha) ? acc.fecha : '', accountsChecked()[normalizeText(acc.nombre).trim()] || ''];
+  movs.forEach(m => { if (m.item.cuentaOrigen === AJUSTE_SALDO || m.item.cuentaDestino === AJUSTE_SALDO) dates.push(m.item.fecha || ''); });
+  return dates.filter(isIsoDate).sort().pop() || '';
+}
+function checkAgeHtml(last) {
+  if (!last) return '<span class="text-amber-700">Sin revisar con el banco</span>';
+  const days = Math.max(0, Math.round((parseISODate(localISODate()) - parseISODate(last)) / 864e5));
+  const txt = days === 0 ? 'Revisada con el banco hoy' : `Revisada con el banco hace ${days} día${days === 1 ? '' : 's'}`;
+  return `<span class="${days > 30 ? 'text-amber-700 font-semibold' : ''}">${txt}</span>`;
+}
+function openBankCheck() {
+  const list = document.getElementById('bankCheckList');
+  if (!list) return;
+  list.innerHTML = accountsByOwner(state.accounts()).map(([owner, accs]) => `
+    <div class="space-y-1.5">
+      <p class="text-[11px] font-semibold text-on-surface-variant">${escapeHtml(owner)}</p>
+      ${accs.map(a => {
+        const bal = state.accountBalance(a.nombre);
+        const credit = a.tipo === 'credito';
+        return `<label class="flex items-center justify-between gap-2 p-2 rounded-lg bg-surface-container-low">
+          <span class="min-w-0">
+            <span class="block text-body-sm font-semibold text-on-surface truncate">${accountChip(a.nombre)}</span>
+            <span class="block text-[11px] text-on-surface-variant">${credit ? 'Deuda en la app' : 'En la app'}: ${formatCurrency(credit ? bal : bal, 'CAD')}</span>
+          </span>
+          <input type="number" inputmode="decimal" step="any" data-bank-real="${escapeHtml(a.nombre)}" placeholder="${credit ? 'Deuda' : 'Saldo'} banco" aria-label="${credit ? 'Deuda' : 'Saldo'} según el banco: ${escapeHtml(a.nombre)}" class="w-28 h-9 px-2 rounded-lg bg-surface-container-lowest border border-slate-200 text-body-sm text-right"/>
+        </label>`;
+      }).join('')}
+    </div>`).join('');
+  openModal('bankCheckModal');
+}
+function saveBankCheck() {
+  let checked = 0, adjusted = 0;
+  document.querySelectorAll('#bankCheckList [data-bank-real]').forEach(el => {
+    if (el.value.trim() === '') return;
+    const real = Number(el.value);
+    const acc = state.account(el.dataset.bankReal);
+    if (!acc || !Number.isFinite(real)) return;
+    checked++;
+    markAccountChecked(acc.nombre);
+    if (adjustAccountTo(acc, real) !== 0) adjusted++;
+  });
+  if (!checked) return showToast('Escribe el saldo de al menos una cuenta', 'error');
+  closeModal('bankCheckModal');
+  renderAll();
+  showToast(adjusted ? `${checked} cuenta${checked === 1 ? '' : 's'} revisada${checked === 1 ? '' : 's'}; ${adjusted} ajustada${adjusted === 1 ? '' : 's'}` : `Todo cuadra: ${checked} cuenta${checked === 1 ? '' : 's'} revisada${checked === 1 ? '' : 's'}`);
 }
 
 // --------------------------------------------------------
