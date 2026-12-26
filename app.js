@@ -827,6 +827,11 @@ class AppState {
     return this.isFullSync() && this.data.sheetsVersion >= 12;
   }
 
+  // v13: pestaña Tiendas (las creadas desde Ajustes se comparten aunque no tengan compras)
+  supportsStoreList() {
+    return this.isFullSync() && this.data.sheetsVersion >= 13;
+  }
+
   canEditCatalog() {
     return !this.data.googleScriptUrl || this.supportsCatalogEdit();
   }
@@ -1494,10 +1499,23 @@ class AppState {
           this.data[key] = [...pending, ...fromSheet];
         });
 
+        // Script v13: tiendas de la pestaña Tiendas
+        if (this.supportsStoreList() && Array.isArray(remote.stores)) {
+          const remoteStores = remote.stores.map(n => String(n || '').trim()).filter(Boolean);
+          if (!this.data.tiendasSubidas) {
+            // Primera vez con v13: las tiendas creadas en este dispositivo se envían a la hoja
+            const have = new Set(remoteStores.map(storeKey));
+            (this.data.tiendasExtra || []).filter(n => !have.has(storeKey(n))).forEach(n => this.queueCatalogOp('addStore', { name: n }));
+            this.data.tiendasSubidas = true;
+          }
+          this.data.tiendasExtra = remoteStores;
+        }
+
         // Renombres del catálogo aún sin enviar: los gastos traídos de la hoja conservan el nombre nuevo
         this.data.pendingCatalogOps.forEach(o => {
           if (o.action === 'renameCatalog') renameGastosPath(o.body.from, o.body.to);
-          if (o.action === 'renameStore') renameStoreLocal(o.body.from, o.body.to);
+          if (o.action === 'renameStore') { renameStoreLocal(o.body.from, o.body.to); renameStoreExtras(o.body.from, o.body.to); }
+          if (o.action === 'addStore') addStoreExtra(o.body.name);
         });
 
         // Script v7: presupuestos y recurrentes compartidos (después de los movimientos, para
@@ -5660,16 +5678,26 @@ function renameStoreLocal(from, to) {
   return n;
 }
 
+// Tiendas creadas desde Ajustes: renombrar (o quitar, con to vacío) y agregar sin repetir
+function renameStoreExtras(from, to) {
+  const fk = storeKey(from);
+  const list = state.data.tiendasExtra || [];
+  const rest = list.filter(x => storeKey(x) !== fk);
+  if (to && rest.length !== list.length) rest.push(to);
+  state.data.tiendasExtra = rest.filter((x, i, a) => a.findIndex(y => storeKey(y) === storeKey(x)) === i);
+}
+
+function addStoreExtra(name) {
+  const list = state.data.tiendasExtra || [];
+  if (name && !list.some(x => storeKey(x) === storeKey(name))) state.data.tiendasExtra = [...list, name];
+}
+
 function applyStoreChange(from, to) {
   const n = renameStoreLocal(from, to);
-  // Tienda creada a mano (sin compras): se renombra o se quita de la lista
-  const fk = storeKey(from);
-  const extras = (state.data.tiendasExtra || []).filter(x => storeKey(x) !== fk);
-  if (to && n === 0) extras.push(to);
-  state.data.tiendasExtra = extras.filter((x, i, a) => a.findIndex(y => storeKey(y) === storeKey(x)) === i);
+  renameStoreExtras(from, to);
   state.save();
-  // Script v12: la hoja cambia todas las filas de una vez
-  if (n > 0 && state.supportsStores()) state.queueCatalogOp('renameStore', { from, to });
+  // Script v12: la hoja cambia todas las filas de una vez (v13: también la pestaña Tiendas)
+  if (state.supportsStores() && (n > 0 || state.supportsStoreList())) state.queueCatalogOp('renameStore', { from, to });
   renderAll();
   renderFormStores();
   return n;
@@ -5690,7 +5718,8 @@ function renderStoresModal() {
     : sort === 'compras' ? b.n - a.n || b.total - a.total : b.total - a.total);
   ui.storeRows = rows;
   const sheetNote = !state.data.googleScriptUrl ? 'Se guardan en este dispositivo.'
-    : state.supportsStores() ? 'Los cambios también se aplican en la hoja (columna Tienda).'
+    : state.supportsStoreList() ? 'Los cambios también se aplican en la hoja (columna y pestaña Tiendas).'
+    : state.supportsStores() ? 'Los cambios también se aplican en la hoja (columna Tienda). Las tiendas sin compras se comparten con el script v13.'
     : 'Para guardar las tiendas en la hoja, instala el script v12 (Ajustes → Google Sheets).';
   setText('storesHint', `${rows.length} ${rows.length === 1 ? 'tienda' : 'tiendas'}. También se agregan solas al escribirlas en un gasto. ${sheetNote}`);
   if (!rows.length) {
@@ -5717,7 +5746,9 @@ function openStoreEdit(s) {
   const input = document.getElementById('storeEditInput');
   setText('storeEditTitle', s.nueva ? 'Nueva tienda' : 'Renombrar tienda');
   setText('storeEditText', s.nueva
-    ? 'Aparecerá en las sugerencias al registrar un gasto. Hasta su primera compra se guarda solo en este dispositivo; después pasa a la hoja con el gasto.'
+    ? (state.supportsStoreList()
+      ? 'Aparecerá en las sugerencias al registrar un gasto, en todos los dispositivos (pestaña Tiendas de la hoja).'
+      : `Aparecerá en las sugerencias al registrar un gasto. Hasta su primera compra se guarda solo en este dispositivo${state.supportsStores() ? ' (con el script v13 se comparte de inmediato)' : ''}.`)
     : s.n
       ? `«${s.nombre}» está en ${s.n} ${s.n === 1 ? 'gasto' : 'gastos'}; todos cambian${state.supportsStores() ? ', en la app y en la hoja' : ''}. Si escribes una tienda que ya existe, se combinan.`
       : `«${s.nombre}» aún no tiene compras.`);
@@ -5738,8 +5769,9 @@ function saveStoreEdit() {
   if (s.nueva) {
     const existing = storeStats().find(x => x.key === storeKey(raw));
     if (existing) { showToast(`«${existing.nombre}» ya está en la lista`, 'info'); input.focus(); return; }
-    state.data.tiendasExtra = [...(state.data.tiendasExtra || []), raw];
+    addStoreExtra(raw);
     state.save();
+    if (state.supportsStoreList()) state.queueCatalogOp('addStore', { name: raw });
     closeModal('storeEditModal');
     ui.storeEditing = null;
     renderStoresModal();
