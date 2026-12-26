@@ -807,13 +807,28 @@
                 <span id="accDeuda" class="text-label-lg font-bold">CA$0.00</span>
               </div>
             </div>
-            <button type="button" data-action="open-transfer" class="h-10 rounded-lg bg-surface-container-lowest/15 hover:bg-surface-container-lowest/25 text-on-primary text-label-md font-semibold flex items-center justify-center gap-1.5">
-              <span class="material-symbols-outlined text-[18px]">swap_horiz</span> Transferir o pagar tarjeta
-            </button>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" data-action="open-transfer" class="h-10 rounded-lg bg-surface-container-lowest/15 hover:bg-surface-container-lowest/25 text-on-primary text-label-md font-semibold flex items-center justify-center gap-1.5">
+                <span class="material-symbols-outlined text-[18px]">swap_horiz</span> Transferir
+              </button>
+              <button type="button" data-action="open-bank-check" class="h-10 rounded-lg bg-surface-container-lowest/15 hover:bg-surface-container-lowest/25 text-on-primary text-label-md font-semibold flex items-center justify-center gap-1.5">
+                <span class="material-symbols-outlined text-[18px]">fact_check</span> Cuadrar con el banco
+              </button>
+            </div>
           </div>
         </div>
 
         <div id="accAlert" role="alert" class="hidden p-3 rounded-xl bg-error-container text-[12px]"></div>
+        <details id="accPayments" class="hidden group rounded-xl bg-amber-50 border border-amber-200 scroll-mt-24" open>
+          <summary class="flex items-center justify-between gap-2 p-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+            <span class="flex items-center gap-1.5 text-label-lg font-bold text-amber-900"><span class="material-symbols-outlined text-[20px]">credit_card</span><span id="accPaymentsTitle">¿Pagos de tarjeta registrados como gasto?</span></span>
+            <span class="material-symbols-outlined text-[20px] text-amber-800 transition-transform group-open:rotate-180">expand_more</span>
+          </summary>
+          <div class="px-3 pb-3 space-y-2">
+            <p class="text-[12px] text-amber-900">Estos gastos de «Tarjetas de crédito» salieron de una cuenta débito. Si fueron <b>pagos de la tarjeta</b>, conviértelos: así la deuda de la tarjeta baja y las compras no se cuentan dos veces. Los intereses o cargos reales déjalos como gasto.</p>
+            <div id="accPaymentsList" class="space-y-2"></div>
+          </div>
+        </details>
         <div id="accNote" class="hidden p-3 rounded-xl bg-surface-container text-[12px] text-on-surface-variant space-y-1"></div>
         <details id="accReconcile" class="group bg-surface-container-lowest rounded-xl shadow-xs scroll-mt-24">
           <summary class="flex items-center justify-between gap-2 p-3 cursor-pointer list-none text-label-lg font-semibold text-on-surface [&::-webkit-details-marker]:hidden">
@@ -1036,7 +1051,7 @@
             <span class="material-symbols-outlined text-[20px]">close</span>
           </button>
         </div>
-        <p class="text-[12px] text-on-surface-variant">Mueve dinero entre tus cuentas o paga una tarjeta de crédito. No cuenta como gasto ni como ingreso.</p>
+        <p id="trHint" class="text-[12px] text-on-surface-variant">Mueve dinero entre tus cuentas o paga una tarjeta de crédito. No cuenta como gasto ni como ingreso.</p>
         <label class="block space-y-1">
           <span class="text-label-md font-semibold text-on-surface">Desde</span>
           <select id="trOrigen" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200"></select>
@@ -1059,7 +1074,25 @@
           <span class="text-label-md font-semibold text-on-surface">Nota (opcional)</span>
           <input id="trNota" maxlength="200" type="text" placeholder="Ej. Pago de la tarjeta" class="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface border border-slate-200"/>
         </label>
-        <button type="button" data-action="save-transfer" class="w-full h-11 rounded-xl bg-primary text-on-primary font-label-lg font-bold">Guardar transferencia</button>
+        <button type="button" id="trSaveBtn" data-action="save-transfer" class="w-full h-11 rounded-xl bg-primary text-on-primary font-label-lg font-bold">Guardar transferencia</button>
+      </div>
+    </div>
+
+    <!-- Cuadrar todas las cuentas con el banco -->
+    <div id="bankCheckModal" class="modal-overlay fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="bankCheckTitle">
+      <div class="w-full max-w-sm max-h-[90vh] overflow-y-auto bg-surface-container-lowest rounded-2xl p-space-lg shadow-2xl space-y-space-md border border-slate-200">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div class="flex items-center gap-2 text-secondary">
+            <span class="material-symbols-outlined text-[24px]">fact_check</span>
+            <h3 id="bankCheckTitle" class="font-headline-sm text-on-surface">Cuadrar con el banco</h3>
+          </div>
+          <button data-action="close-modal" data-modal="bankCheckModal" aria-label="Cerrar" class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-container-low text-on-surface-variant" type="button">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <p class="text-[12px] text-on-surface-variant">Escribe lo que muestra cada banco hoy (en crédito, lo que debes). Deja vacías las que no revises. Si alguna no coincide, la diferencia se registra como «Ajuste de saldo» (no cuenta como gasto).</p>
+        <div id="bankCheckList" class="space-y-2"></div>
+        <button type="button" data-action="save-bank-check" class="w-full h-11 rounded-xl bg-primary text-on-primary font-label-lg font-bold">Guardar</button>
       </div>
     </div>
 
