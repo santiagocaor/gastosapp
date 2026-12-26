@@ -998,7 +998,13 @@
             <span class="material-symbols-outlined text-[20px]">close</span>
           </button>
         </div>
-        <p id="storesHint" class="text-[12px] text-on-surface-variant shrink-0"></p>
+        <div class="flex items-center gap-2 shrink-0">
+          <p id="storesHint" class="flex-1 text-[12px] text-on-surface-variant"></p>
+          <button type="button" data-action="store-new" class="h-10 px-3 bg-primary hover:bg-tertiary text-on-primary rounded-xl flex items-center gap-1 shadow-xs shrink-0">
+            <span class="material-symbols-outlined text-[20px]">add</span>
+            <span class="text-label-md whitespace-nowrap">Agregar</span>
+          </button>
+        </div>
         <div id="storesSort" class="flex items-center gap-1.5 shrink-0" role="group" aria-label="Ordenar tiendas">
           <span class="text-[12px] text-on-surface-variant mr-1">Ordenar:</span>
           <button type="button" data-action="store-sort" data-sort="total" class="px-2.5 py-1 rounded-full text-label-md font-semibold bg-surface-container">Más gasto</button>

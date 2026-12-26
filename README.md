@@ -159,7 +159,7 @@ La sincronización es **en ambos sentidos**: lo que crees, edites o borres en la
 
 ### Tiendas (v12)
 
-- La lista de tiendas sale de los gastos registrados: una tienda nueva aparece al escribirla por primera vez en un gasto.
+- La lista de tiendas sale de los gastos registrados: una tienda nueva aparece al escribirla por primera vez en un gasto. También se puede crear antes con **Agregar** en *Ajustes → Tiendas*; hasta su primera compra se guarda solo en ese dispositivo (después pasa a la hoja con el gasto).
 - **Tienda** se agrega al final de *Registro de Gastos* (solo gastos).
 - *Ajustes → Tiendas*: cada tienda con sus compras, el total y su concepto habitual, ordenadas por gasto, por compras o de la A a la Z. Tocarla abre sus compras en Movimientos (la búsqueda también encuentra tiendas).
   - ✏️ **Renombrar** cambia la tienda en todos sus gastos, en la app y en la hoja; si el nombre nuevo ya existe, se combinan (sirve para unificar «Tim Horton» y «Tim Hortons»).
