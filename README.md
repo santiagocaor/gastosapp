@@ -158,9 +158,9 @@ La sincronización es **en ambos sentidos**: lo que crees, edites o borres en la
 - **Cuenta** se agrega al final de *Registro de Gastos*, *Registro de Ingresos* y *Recurrentes*. Los nombres deben coincidir con la pestaña Cuentas.
 - Con un script v7 la app guarda las transferencias y los saldos solo en el dispositivo y los envía al actualizar a la v8.
 
-### Tiendas (v12)
+### Tiendas (v12 y v13)
 
-- La lista de tiendas sale de los gastos registrados: una tienda nueva aparece al escribirla por primera vez en un gasto. También se puede crear antes con **Agregar** en *Ajustes → Tiendas*; hasta su primera compra se guarda solo en ese dispositivo (después pasa a la hoja con el gasto).
+- La lista de tiendas sale de los gastos registrados: una tienda nueva aparece al escribirla por primera vez en un gasto. También se puede crear antes con **Agregar** en *Ajustes → Tiendas*: con el script v13 se guarda en la pestaña **Tiendas** de la hoja y aparece en todos los dispositivos (con la v12, solo en ese dispositivo hasta su primera compra). Al instalar la v13, las tiendas creadas antes en cada dispositivo se envían a la hoja en su primera sincronización.
 - **Tienda** se agrega al final de *Registro de Gastos* (solo gastos).
 - *Ajustes → Tiendas*: cada tienda con sus compras, el total y su concepto habitual, ordenadas por gasto, por compras o de la A a la Z. Tocarla abre sus compras en Movimientos (la búsqueda también encuentra tiendas).
   - ✏️ **Renombrar** cambia la tienda en todos sus gastos, en la app y en la hoja; si el nombre nuevo ya existe, se combinan (sirve para unificar «Tim Horton» y «Tim Hortons»).
@@ -174,7 +174,7 @@ La sincronización es **en ambos sentidos**: lo que crees, edites o borres en la
 - El script no elimina nada que tenga gastos en la hoja: la app primero los mueve al destino que elijas.
 - Sin conexión, los cambios quedan en cola y se envían en orden. Con un script anterior a la v10 el catálogo se sigue editando en la hoja.
 
-Acciones del script (`POST`): `ping`, `list` (registros, transferencias, catálogo, presupuestos, recurrentes y cuentas), `catalog`, `addCatalog`, `upsert` (crea o actualiza por `id`; `type` gasto, ingreso o transferencia), `delete`, `renameCatalog`, `deleteCatalog`, `renameStore` (v12), `setBudgets`, `upsertRecurring`, `deleteRecurring` y `setAccounts`. El `GET` no devuelve datos, y todas las acciones exigen la clave (`token`) desde la v11.
+Acciones del script (`POST`): `ping`, `list` (registros, transferencias, catálogo, presupuestos, recurrentes y cuentas), `catalog`, `addCatalog`, `upsert` (crea o actualiza por `id`; `type` gasto, ingreso o transferencia), `delete`, `renameCatalog`, `deleteCatalog`, `renameStore` (v12), `addStore` (v13), `setBudgets`, `upsertRecurring`, `deleteRecurring` y `setAccounts`. El `GET` no devuelve datos, y todas las acciones exigen la clave (`token`) desde la v11.
 
 ---
 

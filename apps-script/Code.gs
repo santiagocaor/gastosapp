@@ -1,5 +1,5 @@
 /**
- * GastosApp ⇄ Google Sheets (BDGastosApp) — protocolo v12 (tienda de cada gasto)
+ * GastosApp ⇄ Google Sheets (BDGastosApp) — protocolo v13 (pestaña Tiendas)
  *
  * Pega este archivo en Extensiones → Apps Script de tu hoja y publícalo como
  * aplicación web (Ejecutar como: tú · Acceso: cualquier usuario).
@@ -7,7 +7,7 @@
  * La app envía POST con cuerpo JSON en text/plain (así el navegador no hace
  * preflight CORS y puede leer la respuesta). Acciones:
  *   ping                → { ok, version }
- *   list                → { ok, version, valorCurrency, gastos, ingresos, transferencias, catalog, budgets, recurring, accounts }
+ *   list                → { ok, version, valorCurrency, gastos, ingresos, transferencias, catalog, budgets, recurring, accounts, stores }
  *   catalog             → { ok, version, catalog }
  *   upsert (o create)   → crea la fila o la actualiza si el id ya existe
  *   update              → igual que upsert
@@ -23,7 +23,8 @@
  *                         ({ from: [macro, sub?, concepto?], to: [mismo nivel] })
  *   deleteCatalog       → quita de BDGastos ({ from: [...] }); se niega si hay gastos con ese nombre
  *   renameStore         → (v12) cambia la Tienda de todos los gastos con ese nombre ({ from, to });
- *                         con to vacío la quita (los gastos se conservan)
+ *                         con to vacío la quita (los gastos se conservan). v13: también en la pestaña Tiendas
+ *   addStore            → (v13) agrega una tienda a la pestaña Tiendas ({ name }); no la repite
  *
  * Funciona con rangos normales o con Tablas de Google Sheets: cada columna se
  * ubica por su encabezado (fila 1), así que puedes reordenarlas o agregar otras.
@@ -153,11 +154,19 @@ const CONFIG = {
         ['fecha', 'Fecha del saldo', ['fecha del saldo', 'fecha']],
         ['activa', 'Activa', ['activa', 'activo']]
       ]
+    },
+    // v13: tiendas creadas desde la app (las que ya tienen compras salen de la columna Tienda)
+    stores: {
+      name: 'Tiendas',
+      key: 'nombre',
+      columns: [
+        ['nombre', 'Tienda', ['tienda', 'nombre']]
+      ]
     }
   }
 };
 
-const VERSION = 12;
+const VERSION = 13;
 // Columnas comunes que se ubican por su encabezado: [campo, encabezado, sinónimos]
 const EXTRA_COLUMNS = [
   ['id', 'ID', ['id']],
@@ -211,7 +220,7 @@ function handle_(body) {
       case 'ping':
         return json_({ ok: true, version: VERSION });
       case 'list':
-        return json_({ ok: true, version: VERSION, valorCurrency: 'CAD', gastos: list_('gasto', body), ingresos: list_('ingreso', body), transferencias: listTransfers_(body), catalog: catalog_(), budgets: listBudgets_(), recurring: listRecurring_(), accounts: listAccounts_() });
+        return json_({ ok: true, version: VERSION, valorCurrency: 'CAD', gastos: list_('gasto', body), ingresos: list_('ingreso', body), transferencias: listTransfers_(body), catalog: catalog_(), budgets: listBudgets_(), recurring: listRecurring_(), accounts: listAccounts_(), stores: listStores_() });
       case 'catalog':
         return json_({ ok: true, version: VERSION, catalog: catalog_() });
       case 'addCatalog':
@@ -236,6 +245,8 @@ function handle_(body) {
         return json_(setAccounts_(body));
       case 'renameStore':
         return json_(renameStore_(body));
+      case 'addStore':
+        return json_(addStore_(body));
       default:
         return json_({ ok: false, error: 'Acción desconocida: ' + action });
     }
@@ -574,7 +585,10 @@ function renameStore_(body) {
   const ctx = sheet_('gasto');
   const { sh, cols } = ctx;
   const last = lastDataRow_(ctx);
-  if (last < 2) return { ok: true, action: 'renameStore', changed: 0 };
+  if (last < 2) {
+    renameStoreTab_(from, to);
+    return { ok: true, action: 'renameStore', changed: 0 };
+  }
   const range = sh.getRange(2, cols.tienda, last - 1, 1);
   const values = range.getValues();
   let changed = 0;
@@ -582,7 +596,48 @@ function renameStore_(body) {
     if (storeKey_(r[0]) === from && String(r[0]) !== to) { r[0] = to; changed++; }
   });
   if (changed) range.setValues(values);
+  renameStoreTab_(from, to);
   return { ok: true, action: 'renameStore', changed: changed };
+}
+
+// Nombres de la pestaña Tiendas; [] si no existe
+function listStores_() {
+  const ctx = configSheet_('stores', false);
+  if (!ctx || ctx.cols.nombre < 0) return [];
+  const seen = {};
+  return configRows_(ctx)
+    .map(r => String(r.get('nombre') || '').trim())
+    .filter(n => {
+      const k = storeKey_(n);
+      if (!k || seen[k]) return false;
+      seen[k] = true;
+      return true;
+    });
+}
+
+function addStore_(body) {
+  const name = String(body.name || '').trim().replace(/\s+/g, ' ');
+  if (!storeKey_(name)) return { ok: false, error: 'Falta la tienda' };
+  const ctx = configSheet_('stores', true);
+  const exists = configRows_(ctx).some(r => storeKey_(r.get('nombre')) === storeKey_(name));
+  if (!exists) writeRow_(ctx.sh, lastDataRow_(ctx) + 1, [[ctx.cols.nombre, name, 'Tienda']], true);
+  return { ok: true, action: 'addStore', added: !exists };
+}
+
+// Renombra (o quita, con to vacío) la tienda en la pestaña Tiendas, sin dejarla repetida
+function renameStoreTab_(fromKey, to) {
+  const ctx = configSheet_('stores', false);
+  if (!ctx || ctx.cols.nombre < 0) return;
+  const toKey = storeKey_(to);
+  const rows = configRows_(ctx);
+  const hasTo = toKey && rows.some(r => storeKey_(r.get('nombre')) === toKey && storeKey_(r.get('nombre')) !== fromKey);
+  const remove = [];
+  rows.forEach(r => {
+    if (storeKey_(r.get('nombre')) !== fromKey) return;
+    if (!toKey || hasTo) remove.push(r.row);
+    else ctx.sh.getRange(r.row, ctx.cols.nombre).setValue(to);
+  });
+  remove.sort((a, b) => b - a).forEach(r => ctx.sh.deleteRow(r));
 }
 
 // ---------- Presupuestos y recurrentes (v7) ----------
