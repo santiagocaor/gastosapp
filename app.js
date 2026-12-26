@@ -1589,7 +1589,7 @@ const ui = {
   categorySearch: '',
   converterOpen: false,
   taxOpen: false,
-  mov: { q: '', type: 'all', cat: 'all', concept: 'all', period: 'mes' }, // filtros de la pestaña Movimientos
+  mov: { q: '', type: 'all', cat: 'all', concept: 'all', period: 'mes', accs: [] }, // filtros de la pestaña Movimientos (accs: cuentas elegidas; '' = sin cuenta)
   movFiltersOpen: false, // panel de filtros desplegado en Movimientos
   openAccount: null, // cuenta desplegada en la pestaña Cuentas
   catalogOpen: new Set(), // macro-categorías desplegadas en Ajustes → Categorías
@@ -1783,10 +1783,17 @@ function initActions() {
         renderMovementsView();
         break;
       case 'mov-clear':
-        if (d.f === 'all') Object.assign(ui.mov, { type: 'all', cat: 'all', concept: 'all', period: 'mes' });
-        else ui.mov[d.f] = d.f === 'period' ? 'mes' : 'all';
+        if (d.f === 'all') Object.assign(ui.mov, { type: 'all', cat: 'all', concept: 'all', period: 'mes', accs: [] });
+        else ui.mov[d.f] = d.f === 'period' ? 'mes' : d.f === 'accs' ? [] : 'all';
         renderMovementsView();
         break;
+      case 'mov-acc': {
+        const accs = new Set(ui.mov.accs);
+        if (accs.has(d.acc)) accs.delete(d.acc); else accs.add(d.acc);
+        ui.mov.accs = [...accs];
+        renderMovementsView();
+        break;
+      }
       case 'delete': deleteItem(d.type, d.id); break;
       case 'set-type': setFormType(d.type); break;
       case 'select-macro':
@@ -1905,11 +1912,12 @@ function initActions() {
         break;
       case 'assign-accounts':
         // Movimientos sin cuenta, de todo el historial: se editan uno a uno y al guardar se vuelve aquí
-        Object.assign(ui.mov, { cat: 'a:', concept: 'all', type: 'all', period: 'todo' });
+        Object.assign(ui.mov, { cat: 'all', concept: 'all', type: 'all', period: 'todo', accs: [''] });
         switchView('movimientos');
         break;
       case 'goto-account-movements':
-        ui.mov.cat = `a:${d.account}`;
+        ui.mov.cat = 'all';
+        ui.mov.accs = [state.account(d.account)?.nombre || d.account];
         ui.mov.concept = 'all';
         ui.mov.type = 'all';
         switchView('movimientos');
@@ -2358,13 +2366,12 @@ function fillMovementConcepts() {
 function fillMovementCategories() {
   const cat = document.getElementById('movCategory');
   if (!cat) return;
-  const sig = JSON.stringify([macroList(), Object.keys(ingresoCatalog()), state.data.cuentas.map(a => a.nombre)]);
+  const sig = JSON.stringify([macroList(), Object.keys(ingresoCatalog())]);
   if (cat.dataset.sig !== sig) {
   cat.dataset.sig = sig;
   cat.innerHTML = `<option value="all">Todas las categorías</option>
       <optgroup label="Gastos">${macroList().map(m => `<option value="g:${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('')}</optgroup>
       <optgroup label="Ingresos">${Object.keys(ingresoCatalog()).map(t => `<option value="i:${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}</optgroup>
-      <optgroup label="Por cuenta"><option value="a:">Sin cuenta</option>${state.data.cuentas.map(a => `<option value="a:${escapeHtml(a.nombre)}">${escapeHtml(a.nombre)}</option>`).join('')}</optgroup>
       <optgroup label="Gastos por medio de pago">${Object.entries(MEDIOS_PAGO).map(([k, v]) => `<option value="m:${k}">${escapeHtml(v.label)}</option>`).join('')}</optgroup>`;
   }
   cat.value = [...cat.options].some(o => o.value === ui.mov.cat) ? ui.mov.cat : 'all';
@@ -2406,6 +2413,9 @@ function renderMovementsView() {
       : kind === 'a' ? normalizeText(m.cuenta) === normalizeText(name)
       : m.type === 'ingreso' && m.tipoIngreso === name);
   }
+  // Cuentas elegidas (varias a la vez); '' = movimientos sin cuenta
+  const accSet = new Set(f.accs.map(a => normalizeText(a).trim()));
+  if (accSet.size) all = all.filter(m => accSet.has(normalizeText(m.cuenta).trim()));
   if (f.concept !== 'all') {
     const type = f.concept.startsWith('i|') ? 'ingreso' : 'gasto';
     const concepto = f.concept.slice(2);
@@ -2418,10 +2428,10 @@ function renderMovementsView() {
   // Transferencias entre cuentas (y ajustes de saldo): en "Todos", sin filtro de categoría o
   // concepto, o al filtrar por una de sus cuentas. No suman en ingresos ni en gastos.
   const catKind = f.cat === 'all' ? '' : f.cat.slice(0, 1);
-  if (f.type === 'all' && f.concept === 'all' && (catKind === '' || (catKind === 'a' && f.cat !== 'a:'))) {
-    const accName = catKind === 'a' ? normalizeText(f.cat.slice(2)) : '';
+  const realAccs = [...accSet].filter(Boolean);
+  if (f.type === 'all' && f.concept === 'all' && catKind === '' && (!accSet.size || realAccs.length)) {
     let transfers = state.data.transferencias.filter(t => inRange(t.fecha, start, end));
-    if (accName) transfers = transfers.filter(t => normalizeText(t.cuentaOrigen) === accName || normalizeText(t.cuentaDestino) === accName);
+    if (realAccs.length) transfers = transfers.filter(t => accSet.has(normalizeText(t.cuentaOrigen).trim()) || accSet.has(normalizeText(t.cuentaDestino).trim()));
     if (q) transfers = transfers.filter(t => ['transferencia', t.nota, t.cuentaOrigen, t.cuentaDestino, accountShortName(t.cuentaOrigen), accountShortName(t.cuentaDestino)].some(v => normalizeText(v).includes(q)));
     all = all.concat(transfers.map(t => ({ ...t, type: 'transferencia' })));
   }
@@ -2443,8 +2453,10 @@ function renderMovementsView() {
     f.type !== 'all' && ['type', f.type === 'gasto' ? 'Solo gastos' : 'Solo ingresos'],
     f.period === 'todo' && ['period', 'Todo el historial'],
     f.cat !== 'all' && ['cat', catSel?.selectedOptions[0]?.textContent || f.cat.slice(2)],
-    f.concept !== 'all' && ['concept', shortConcept(f.concept.slice(2))]
+    f.concept !== 'all' && ['concept', shortConcept(f.concept.slice(2))],
+    f.accs.length && ['accs', f.accs.length === 1 ? (f.accs[0] ? `Cuenta: ${accountChipText(f.accs[0])}` : 'Sin cuenta') : `${f.accs.length} cuentas`]
   ].filter(Boolean);
+  renderMovAccounts();
   panel?.classList.toggle('hidden', !ui.movFiltersOpen);
   const fBtn = document.getElementById('movFiltersBtn');
   if (fBtn) {
@@ -4627,6 +4639,51 @@ function setFormMedio(medio) {
   renderFormMedio();
 }
 
+// Botón de una cuenta: sigla y color del banco + Débito/Crédito (o el nombre corto si se repite
+// en el grupo). Se usa al registrar y en el filtro de Movimientos.
+function accountButtonHtml(a, list, sel, attrs) {
+  const bank = bankOf(a.nombre);
+  const credit = (a.tipo || accountTypeFromName(a.nombre)) === 'credito';
+  const clash = list.filter(b => bankOf(b.nombre) === bank && ((b.tipo || accountTypeFromName(b.nombre)) === 'credito') === credit).length > 1;
+  const label = bank && !clash ? (credit ? 'Crédito' : 'Débito') : accountShortName(a.nombre);
+  const tag = bank ? `<span class="inline-flex items-center px-1 rounded text-[11px] font-bold leading-[16px] shrink-0" style="background:${bank.bg};color:${bank.fg}">${escapeHtml(bank.sigla)}</span>` : '';
+  return `<button type="button" ${attrs} aria-pressed="${sel}" title="${escapeHtml(a.nombre)}" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-label-md transition-all ${sel ? 'bg-secondary/15 ring-2 ring-secondary font-bold text-primary' : 'bg-surface-container text-on-surface'}">${tag}${credit ? '<span class="material-symbols-outlined text-[14px] text-outline">credit_card</span>' : ''}<span class="truncate">${escapeHtml(label)}</span></button>`;
+}
+
+// Cuentas agrupadas por titular: [[titular, [cuentas]], …]
+function accountsByOwner(accounts) {
+  const groups = {};
+  accounts.forEach(a => { (groups[a.titular || 'Compartidas'] = groups[a.titular || 'Compartidas'] || []).push(a); });
+  return Object.entries(groups);
+}
+
+// Texto corto de una cuenta para etiquetas: «WS Santiago», «CT crédito Santiago»
+function accountChipText(nombre) {
+  const acc = state.account(nombre);
+  const bank = bankOf(nombre);
+  const credit = (acc?.tipo || accountTypeFromName(nombre)) === 'credito';
+  const owner = acc?.titular || (String(nombre).match(/\s-\s(.+)$/) || [])[1] || '';
+  return [bank ? bank.sigla + (credit ? ' crédito' : '') : accountShortName(nombre), owner].filter(Boolean).join(' ');
+}
+
+// Filtro de cuentas de Movimientos (varias a la vez)
+function renderMovAccounts() {
+  const box = document.getElementById('movAccList');
+  if (!box) return;
+  const chosen = new Set(ui.mov.accs.map(a => normalizeText(a).trim()));
+  const accounts = state.accounts();
+  // Una cuenta elegida que ya no está activa sigue a la vista para poder quitarla
+  ui.mov.accs.forEach(n => { const a = n && state.account(n); if (a && !accounts.includes(a)) accounts.push(a); });
+  const entries = accountsByOwner(accounts);
+  const sinCuenta = state.movementsOutsideAccounts().sinCuenta;
+  box.innerHTML = entries.map(([owner, list]) => `
+    <div class="space-y-1">
+      ${entries.length > 1 ? `<p class="text-[11px] font-semibold text-on-surface-variant">${escapeHtml(owner)}</p>` : ''}
+      <div class="flex flex-wrap gap-1.5">${list.map(a => accountButtonHtml(a, list, chosen.has(normalizeText(a.nombre).trim()), `data-action="mov-acc" data-acc="${escapeHtml(a.nombre)}"`)).join('')}</div>
+    </div>`).join('')
+    + (sinCuenta || chosen.has('') ? `<div class="flex flex-wrap gap-1.5"><button type="button" data-action="mov-acc" data-acc="" aria-pressed="${chosen.has('')}" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-label-md transition-all ${chosen.has('') ? 'bg-secondary/15 ring-2 ring-secondary font-bold text-primary' : 'bg-surface-container text-on-surface'}"><span class="material-symbols-outlined text-[15px] text-outline">help</span>Sin cuenta (${sinCuenta})</button></div>` : '');
+}
+
 // Cuenta (gastos e ingresos): botones con el color del banco, agrupados por titular
 function renderFormAccount() {
   const box = document.getElementById('regCuentaList');
@@ -4636,17 +4693,7 @@ function renderFormAccount() {
   if (form.cuenta && !accounts.some(a => a.nombre === form.cuenta) && state.account(form.cuenta)) accounts.push(state.account(form.cuenta));
   const groups = {};
   accounts.forEach(a => { (groups[a.titular || 'Compartidas'] = groups[a.titular || 'Compartidas'] || []).push(a); });
-  const chip = (a, list) => {
-    const bank = bankOf(a.nombre);
-    const credit = (a.tipo || accountTypeFromName(a.nombre)) === 'credito';
-    // Con la sigla del banco basta «Débito»/«Crédito»; si se repite en el grupo, el nombre corto
-    const typeWord = credit ? 'Crédito' : 'Débito';
-    const clash = list.filter(b => bankOf(b.nombre) === bank && ((b.tipo || accountTypeFromName(b.nombre)) === 'credito') === credit).length > 1;
-    const label = bank && !clash ? typeWord : accountShortName(a.nombre);
-    const sel = a.nombre === form.cuenta;
-    const tag = bank ? `<span class="inline-flex items-center px-1 rounded text-[11px] font-bold leading-[16px] shrink-0" style="background:${bank.bg};color:${bank.fg}">${escapeHtml(bank.sigla)}</span>` : '';
-    return `<button type="button" data-action="select-cuenta" data-cuenta="${escapeHtml(a.nombre)}" aria-pressed="${sel}" title="${escapeHtml(a.nombre)}" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-label-md transition-all ${sel ? 'bg-secondary/15 ring-2 ring-secondary font-bold text-primary' : 'bg-surface-container text-on-surface'}">${tag}${credit ? '<span class="material-symbols-outlined text-[14px] text-outline">credit_card</span>' : ''}<span class="truncate">${escapeHtml(label)}</span></button>`;
-  };
+  const chip = (a, list) => accountButtonHtml(a, list, a.nombre === form.cuenta, `data-action="select-cuenta" data-cuenta="${escapeHtml(a.nombre)}"`);
   const entries = Object.entries(groups);
   box.innerHTML = entries.length ? entries.map(([owner, list]) => `
     <div class="space-y-1">
