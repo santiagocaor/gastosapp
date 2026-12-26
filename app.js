@@ -1830,6 +1830,15 @@ function initActions() {
         break;
       case 'store-rename': openStoreEdit(ui.storeRows?.[Number(d.i)]); break;
       case 'store-new': openStoreEdit({ nueva: true, nombre: '' }); break;
+      case 'stats-stores-all': ui.statStoresAll = !ui.statStoresAll; renderStatisticsView(); break;
+      case 'stats-store': {
+        const s = ui.statStoreRows?.[Number(d.i)];
+        if (!s) break;
+        gotoStoreMovements(s);
+        // En Mes se ven las compras de ese mes (Movimientos comparte el mes)
+        if (ui.statsPeriod === 'mes') { ui.mov.period = 'mes'; renderMovementsView(); }
+        break;
+      }
       case 'store-delete': deleteStore(ui.storeRows?.[Number(d.i)]); break;
       case 'store-movements': gotoStoreMovements(ui.storeRows?.[Number(d.i)]); break;
       case 'store-sort': ui.storeSort = d.sort; renderStoresModal(); break;
@@ -3940,9 +3949,77 @@ function renderStatisticsView() {
   }
 
   renderDonut(gastos, totalGastos, macroTotals);
+  renderStoreStats(gastos, totalGastos, r);
   renderBudgetVsSpent(period, r);
   renderMonthlyBars();
   renderConceptTrend();
+}
+
+// Gasto por tienda en el periodo: total, compras, ticket promedio y cambio vs. el periodo anterior
+function storeTotalsOf(gastos) {
+  const by = new Map();
+  gastos.forEach(g => {
+    const nombre = String(g.tienda || '').trim();
+    const key = storeKey(nombre);
+    if (!key) return;
+    const s = by.get(key) || { key, nombre, n: 0, total: 0, last: '' };
+    const fecha = isIsoDate(g.fecha) ? g.fecha : '';
+    s.n++;
+    s.total += itemCOP(g);
+    if (fecha >= s.last) { s.last = fecha; s.nombre = nombre; }
+    by.set(key, s);
+  });
+  return by;
+}
+
+function renderStoreStats(gastos, totalGastos, r) {
+  const box = document.getElementById('statStoreList');
+  if (!box) return;
+  const rows = [...storeTotalsOf(gastos).values()].sort((a, b) => b.total - a.total);
+  // Solo se compara si el periodo anterior también tiene compras con tienda
+  const prevAll = r.prevStart !== undefined ? storeTotalsOf(state.gastosEntre(r.prevStart, r.prevEnd)) : null;
+  const prev = prevAll && prevAll.size ? prevAll : null;
+  const tagged = rows.reduce((sum, s) => sum + s.total, 0);
+  const moreBtn = document.getElementById('statStoreMore');
+  if (!rows.length) {
+    setText('statStoreSummary', '');
+    box.innerHTML = `<p class="text-body-sm text-on-surface-variant">Ninguna compra de este periodo tiene tienda. Escríbela al registrar un gasto.</p>`;
+    moreBtn?.classList.add('hidden');
+    return;
+  }
+  const pct = totalGastos > 0 ? Math.round(tagged / totalGastos * 100) : 0;
+  setText('statStoreSummary', `${state.formatMoney(tagged)} en ${rows.length} ${rows.length === 1 ? 'tienda' : 'tiendas'} · ${pct}% de lo gastado tiene tienda`);
+  const LIMIT = 6;
+  const shown = ui.statStoresAll ? rows : rows.slice(0, LIMIT);
+  ui.statStoreRows = shown;
+  const max = rows[0].total || 1;
+  box.innerHTML = shown.map((s, i) => {
+    const p = prev && prev.get(s.key);
+    let delta = '';
+    if (prev) {
+      if (!p) delta = `<span class="text-[11px] font-semibold text-secondary">nueva</span>`;
+      else {
+        const d = Math.round((s.total - p.total) / p.total * 100);
+        if (d) delta = `<span class="text-[11px] font-semibold ${d > 0 ? 'text-amber-700' : 'text-secondary'}" title="vs. ${escapeHtml(r.prevLabel || '')}: ${state.formatMoney(p.total)}">${d > 0 ? '↑' : '↓'} ${Math.abs(d)}%</span>`;
+      }
+    }
+    return `
+      <button type="button" data-action="stats-store" data-i="${i}" class="w-full text-left flex flex-col gap-1 group" title="Ver sus compras en Movimientos">
+        <span class="flex items-baseline justify-between gap-2 w-full">
+          <span class="flex items-center gap-1.5 min-w-0">
+            <span class="material-symbols-outlined text-[16px] text-outline">storefront</span>
+            <span class="text-body-md font-semibold text-on-surface truncate group-hover:underline">${escapeHtml(s.nombre)}</span>
+          </span>
+          <span class="flex items-baseline gap-2 shrink-0">${delta}<span class="text-body-md font-bold text-on-surface whitespace-nowrap">${state.formatMoney(s.total)}</span></span>
+        </span>
+        <span class="w-full h-2 rounded-full bg-surface-container-high overflow-hidden"><span class="block h-full rounded-full bg-secondary" style="width:${Math.max(2, s.total / max * 100).toFixed(1)}%"></span></span>
+        <span class="text-[11px] text-on-surface-variant">${s.n} ${s.n === 1 ? 'compra' : 'compras'}${s.n > 1 ? ` · promedio ${state.formatMoney(s.total / s.n)}` : ''} · ${Math.round(s.total / tagged * 100)}% del total con tienda</span>
+      </button>`;
+  }).join('');
+  if (moreBtn) {
+    moreBtn.classList.toggle('hidden', rows.length <= LIMIT);
+    moreBtn.textContent = ui.statStoresAll ? 'Ver menos' : `Ver las ${rows.length} tiendas`;
+  }
 }
 
 // Presupuesto vs. gasto de los conceptos con límite. Los límites son mensuales: en Año se
