@@ -21,6 +21,7 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - Ingresos por tipo → concepto.
   - **Monto en CAD o COP** (CAD por defecto) con la equivalencia en la otra moneda.
   - **Cuenta** de cada gasto e ingreso (obligatoria): botones con la sigla y el color del banco, agrupados por titular (se recuerda la última usada). El medio de pago (Débito, Efectivo o Tarjeta de crédito) sale de la cuenta.
+  - **Tienda** (opcional, solo gastos): dónde se hizo la compra. Debajo aparecen las tiendas ya usadas (las más frecuentes y recientes primero; al escribir se filtran). Al elegir una en un gasto nuevo se propone su concepto habitual (Costco → Supermercado). Si escribes una que ya existe con otras mayúsculas o tildes, se usa el nombre ya registrado.
   - **Fecha editable** (para registrar movimientos de días anteriores) y nota opcional.
   - **Repetir cada mes**: convierte el movimiento en recurrente.
   - **Aviso de duplicado**: si ya hay un movimiento con el mismo concepto, monto y fecha (p. ej. los dos lo anotaron), pregunta antes de guardar otro igual.
@@ -59,7 +60,7 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - **Evolución**: una línea por macro-categoría con el gasto de cada mes (máximo 12, desde el primer registro) y el promedio mensual. Al elegir una categoría, la gráfica pasa a sus subcategorías; al elegir además una subcategoría, a sus conceptos. Una lista con casillas elige qué líneas dibujar (quedan marcadas las 3 con más gasto). Las líneas son rectas; el tramo que llega a un mes incompleto va punteado y su punto, hueco: el mes en curso («en curso») y el primer mes con datos si se empezó a registrar después del día 3 («parcial»). El promedio solo cuenta los meses completos.
   - El seguimiento de límites está en la pestaña Presupuesto.
 - 🧾 **Movimientos**
-  - Todo el historial con buscador (concepto, nota o categoría, sin importar tildes).
+  - Todo el historial con buscador (concepto, tienda, nota o categoría, sin importar tildes). Si un gasto no tiene nota, se titula con su tienda.
   - **Filtros** plegados tras un botón: tipo (gastos/ingresos), periodo (mes elegido o todo), categoría o medio de pago, **concepto** (se ajusta a la categoría elegida) y **cuentas**: botones con el color de cada banco, agrupados por persona, para ver los movimientos de una o varias tarjetas a la vez (más *Sin cuenta*); el resumen suma solo esas cuentas. Los filtros activos se ven como etiquetas que se quitan con ✕.
   - Resumen de lo filtrado: «Ingresos +X · Gastos Y».
   - Agrupado por mes («Te quedaron» o «Te faltaron» X) y, dentro, **por día** («Hoy», «Ayer», «sáb 19 dic») con lo gastado ese día. Filas compactas: el título es la **nota** si la hay (si no, el concepto); debajo, el concepto o la subcategoría y la **cuenta** con el color de su banco (WS, Nu, RBC…). Cada fila tiene un ícono según su concepto o subcategoría (regalo, ropa, comida…) con el color de su macro-categoría. Los gastos van sin signo y los ingresos en verde con «+».
@@ -156,6 +157,15 @@ La sincronización es **en ambos sentidos**: lo que crees, edites o borres en la
 - **Cuenta** se agrega al final de *Registro de Gastos*, *Registro de Ingresos* y *Recurrentes*. Los nombres deben coincidir con la pestaña Cuentas.
 - Con un script v7 la app guarda las transferencias y los saldos solo en el dispositivo y los envía al actualizar a la v8.
 
+### Tiendas (v12)
+
+- La lista de tiendas sale de los gastos registrados: una tienda nueva aparece al escribirla por primera vez en un gasto.
+- **Tienda** se agrega al final de *Registro de Gastos* (solo gastos).
+- *Ajustes → Tiendas*: cada tienda con sus compras, el total y su concepto habitual, ordenadas por gasto, por compras o de la A a la Z. Tocarla abre sus compras en Movimientos (la búsqueda también encuentra tiendas).
+  - ✏️ **Renombrar** cambia la tienda en todos sus gastos, en la app y en la hoja; si el nombre nuevo ya existe, se combinan (sirve para unificar «Tim Horton» y «Tim Hortons»).
+  - 🗑️ **Quitar** deja sin tienda sus gastos; los gastos no se borran.
+- Con un script anterior a la v12 la tienda se guarda solo en el dispositivo.
+
 ### Catálogo editable desde la app (v10)
 
 - *Ajustes → Categorías y conceptos de gastos* cambia la pestaña **BDGastos**: agregar, renombrar y eliminar macro-categorías, subcategorías y conceptos.
@@ -163,7 +173,7 @@ La sincronización es **en ambos sentidos**: lo que crees, edites o borres en la
 - El script no elimina nada que tenga gastos en la hoja: la app primero los mueve al destino que elijas.
 - Sin conexión, los cambios quedan en cola y se envían en orden. Con un script anterior a la v10 el catálogo se sigue editando en la hoja.
 
-Acciones del script (`POST`): `ping`, `list` (registros, transferencias, catálogo, presupuestos, recurrentes y cuentas), `catalog`, `addCatalog`, `upsert` (crea o actualiza por `id`; `type` gasto, ingreso o transferencia), `delete`, `renameCatalog`, `deleteCatalog`, `setBudgets`, `upsertRecurring`, `deleteRecurring` y `setAccounts`. El `GET` no devuelve datos, y todas las acciones exigen la clave (`token`) desde la v11.
+Acciones del script (`POST`): `ping`, `list` (registros, transferencias, catálogo, presupuestos, recurrentes y cuentas), `catalog`, `addCatalog`, `upsert` (crea o actualiza por `id`; `type` gasto, ingreso o transferencia), `delete`, `renameCatalog`, `deleteCatalog`, `renameStore` (v12), `setBudgets`, `upsertRecurring`, `deleteRecurring` y `setAccounts`. El `GET` no devuelve datos, y todas las acciones exigen la clave (`token`) desde la v11.
 
 ---
 
