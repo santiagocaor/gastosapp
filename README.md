@@ -57,10 +57,10 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
   - El seguimiento de límites está en la pestaña Presupuesto.
 - 🧾 **Movimientos**
   - Todo el historial con buscador (concepto, nota o categoría, sin importar tildes).
-  - **Filtros** plegados tras un botón: tipo (gastos/ingresos), periodo (mes elegido o todo), categoría o **cuenta**, medio de pago y **concepto** (se ajusta a la categoría elegida). Los filtros activos se ven como etiquetas que se quitan con ✕.
+  - **Filtros** plegados tras un botón: tipo (gastos/ingresos), periodo (mes elegido o todo), categoría o medio de pago, **concepto** (se ajusta a la categoría elegida) y **cuentas**: botones con el color de cada banco, agrupados por persona, para ver los movimientos de una o varias tarjetas a la vez (más *Sin cuenta*); el resumen suma solo esas cuentas. Los filtros activos se ven como etiquetas que se quitan con ✕.
   - Resumen de lo filtrado: «Ingresos +X · Gastos Y».
   - Agrupado por mes («Te quedaron» o «Te faltaron» X) y, dentro, **por día** («Hoy», «Ayer», «sáb 19 dic») con lo gastado ese día. Filas compactas: el título es la **nota** si la hay (si no, el concepto); debajo, el concepto o la subcategoría y la **cuenta** con el color de su banco (WS, Nu, RBC…). Cada fila tiene un ícono según su concepto o subcategoría (regalo, ropa, comida…) con el color de su macro-categoría. Los gastos van sin signo y los ingresos en verde con «+».
-  - Las **transferencias** entre cuentas y los **ajustes de saldo** aparecen en *Todos* y al filtrar por una de sus cuentas (cuenta → cuenta); no suman en ingresos ni gastos y se borran con la papelera. Los gastos e ingresos se borran desde su edición (tócalo → *Eliminar*).
+  - Las **transferencias** entre cuentas y los **ajustes de saldo** aparecen en *Todos* y al filtrar por sus cuentas (cuenta → cuenta); no suman en ingresos ni gastos y se borran con la papelera. Los gastos e ingresos se borran desde su edición (tócalo → *Eliminar*).
   - La ayuda «Toca un movimiento para editarlo» desaparece después de editar uno por primera vez. Inicio muestra los últimos movimientos con el mismo diseño.
 - 💰 **Presupuesto**
   - Límites mensuales editables en línea por macro-categoría, estado de cada uno y proyección de cierre de mes.
