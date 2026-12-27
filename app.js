@@ -4055,9 +4055,13 @@ const PAIRS_DEFAULT = 8; // al cambiar de filtro se marcan los 8 de mayor presup
 
 // "CA$1.4k" para el eje
 function axisMoney(cop) {
-  const v = toDisplay(cop);
+  // Se redondea primero: la conversión deja 999.999… y saldría «CA$1000» en vez de «CA$1k»
+  const v = Math.round(toDisplay(cop) * 100) / 100;
   const sym = displayCurrency() === 'CAD' ? 'CA$' : '$';
-  if (v >= 1000) return sym + (v / 1000).toFixed(v >= 10000 || Number.isInteger(v / 1000) ? 0 : 1) + 'k';
+  if (v >= 999.5) {
+    const k = Math.round(v / 100) / 10;
+    return sym + (Number.isInteger(k) ? k : k.toFixed(1)) + 'k';
+  }
   return sym + Math.round(v);
 }
 
@@ -4137,18 +4141,18 @@ function renderBudgetPairs(rows) {
   const stepDisp = [1, 2, 2.5, 5, 10].map(m => m * mag).find(v => v >= toDisplay(rawStep)) || toDisplay(rawStep);
   const step = fromDisplay(stepDisp);
   const max = step * 3;
-  const H = 150;
-  const LBL = 38; // espacio arriba de las barras para los valores
+  const H = 190;
+  const LBL = 48; // espacio arriba de las barras para los valores
   // Valor sobre cada barra, en diagonal (45°) desde la punta de la barra ("1,400")
   const num = v => Math.round(toDisplay(v)).toLocaleString('en-US');
   const barWithValue = (v, color, cls = 'text-on-surface-variant') => `
-    <span class="relative w-3 rounded-t" style="height:${h(v)}px;background:${color}">
-      <span class="absolute z-10 text-[10px] leading-none whitespace-nowrap ${cls}" style="left:7px;bottom:calc(100% + 2px);text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff;transform-origin:left bottom;transform:rotate(-45deg)">${num(v)}</span>
+    <span class="relative w-6 rounded-t" style="height:${h(v)}px;background:${color}">
+      <span class="absolute z-10 text-[13px] leading-none whitespace-nowrap ${cls}" style="left:11px;bottom:calc(100% + 2px);text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff;transform-origin:left bottom;transform:rotate(-45deg)">${num(v)}</span>
     </span>`;
   const h = v => (v > 0 ? Math.max(2, v / max * H) : 0).toFixed(1);
   const grid = [3, 2, 1, 0].map(i => `
     <div class="absolute left-0 right-0 flex items-center gap-1" style="bottom:${(i * step / max * H).toFixed(1)}px">
-      <span class="w-11 shrink-0 pr-1 text-right text-[10px] leading-none whitespace-nowrap text-outline -translate-y-1/2">${i ? axisMoney(i * step) : ''}</span>
+      <span class="w-12 shrink-0 pr-1 text-right text-[11px] leading-none whitespace-nowrap text-outline -translate-y-1/2">${i ? axisMoney(i * step) : ''}</span>
       <span class="flex-1 border-t ${i ? 'border-slate-100' : 'border-slate-300'}"></span>
     </div>`).join('');
   const cols = list.map((x, i) => {
@@ -4157,20 +4161,31 @@ function renderBudgetPairs(rows) {
     return `
       <button type="button" data-action="pair-focus" data-i="${i}" aria-pressed="${on}"
         aria-label="${escapeHtml(shortConcept(x.concepto))}: presupuesto ${moneyShort(x.limit)}, gasto ${moneyShort(x.spent)}"
-        class="relative flex flex-col items-center flex-1 min-w-[62px] max-w-[88px] rounded-lg ${on ? 'bg-surface-container-low' : ''}">
+        class="relative flex flex-col items-center flex-1 min-w-[84px] max-w-[120px] rounded-lg ${on ? 'bg-surface-container-low' : ''}">
         <span class="h-4 flex items-end">${over ? '<span class="material-symbols-outlined text-[14px] text-error leading-none">warning</span>' : ''}</span>
         <span class="flex items-end gap-[2px]" style="height:${H + LBL}px">
           ${barWithValue(x.limit, PAIR_COLORS.limit)}
           ${barWithValue(x.spent, PAIR_COLORS.spent, over ? 'text-error font-bold' : 'text-on-surface font-semibold')}
         </span>
-        <span class="mt-1 w-full px-0.5 text-[10px] leading-tight text-center text-on-surface-variant line-clamp-2 [overflow-wrap:normal] [hyphens:auto]" lang="es">${escapeHtml(shortConcept(x.concepto))}</span>
+        <span class="mt-1 w-full px-0.5 text-[12px] leading-tight text-center text-on-surface-variant line-clamp-2 [overflow-wrap:normal] [hyphens:auto]" lang="es">${escapeHtml(shortConcept(x.concepto))}</span>
       </button>`;
   }).join('');
   box.innerHTML = `
     <div class="relative">
       <div class="absolute inset-x-0 pointer-events-none" style="top:${16 + LBL}px;height:${H}px">${grid}</div>
-      <div class="relative flex items-start gap-1 pl-12 pr-6 overflow-x-auto no-scrollbar pb-1">${cols}</div>
-    </div>`;
+      <div id="statPairsScroll" class="relative flex items-start gap-1 pl-[52px] pr-8 overflow-x-auto no-scrollbar pb-1">${cols}</div>
+    </div>
+    <p id="statPairsMore" class="hidden mt-1 text-[11px] text-on-surface-variant text-right">Desliza para ver más →</p>`;
+  // Aviso mientras queden columnas fuera de la vista a la derecha
+  const scroller = document.getElementById('statPairsScroll');
+  const more = document.getElementById('statPairsMore');
+  const updateMore = () => {
+    if (!scroller || !more) return;
+    const left = scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft;
+    more.classList.toggle('hidden', left < 8);
+  };
+  scroller?.addEventListener('scroll', updateMore, { passive: true });
+  requestAnimationFrame(updateMore);
 
   // Detalle solo al tocar una columna
   const sel = f.focus !== null ? list[f.focus] : null;
