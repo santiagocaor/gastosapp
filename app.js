@@ -4139,12 +4139,11 @@ function renderBudgetPairs(rows) {
   const max = step * 3;
   const H = 150;
   const LBL = 38; // espacio arriba de las barras para los valores
-  // Valor sobre cada barra, en vertical para que quepa en su ancho ("1,400")
+  // Valor sobre cada barra, en diagonal (45°) desde la punta de la barra ("1,400")
   const num = v => Math.round(toDisplay(v)).toLocaleString('en-US');
   const barWithValue = (v, color, cls = 'text-on-surface-variant') => `
-    <span class="flex flex-col items-center justify-end w-3">
-      <span class="text-[10px] leading-none whitespace-nowrap mb-0.5 ${cls}" style="writing-mode:vertical-rl;transform:rotate(180deg)">${num(v)}</span>
-      <span class="w-3 rounded-t" style="height:${h(v)}px;background:${color}"></span>
+    <span class="relative w-3 rounded-t" style="height:${h(v)}px;background:${color}">
+      <span class="absolute z-10 text-[10px] leading-none whitespace-nowrap ${cls}" style="left:7px;bottom:calc(100% + 2px);text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff;transform-origin:left bottom;transform:rotate(-45deg)">${num(v)}</span>
     </span>`;
   const h = v => (v > 0 ? Math.max(2, v / max * H) : 0).toFixed(1);
   const grid = [3, 2, 1, 0].map(i => `
@@ -4170,7 +4169,7 @@ function renderBudgetPairs(rows) {
   box.innerHTML = `
     <div class="relative">
       <div class="absolute inset-x-0 pointer-events-none" style="top:${16 + LBL}px;height:${H}px">${grid}</div>
-      <div class="relative flex items-start gap-1 pl-12 overflow-x-auto no-scrollbar pb-1">${cols}</div>
+      <div class="relative flex items-start gap-1 pl-12 pr-6 overflow-x-auto no-scrollbar pb-1">${cols}</div>
     </div>`;
 
   // Detalle solo al tocar una columna
