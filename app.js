@@ -4040,6 +4040,44 @@ function renderStoreStats(gastos, totalGastos, r) {
   }
 }
 
+// Barras pareadas por concepto con límite: presupuesto (azul) y gasto (verde), una pegada a la otra,
+// en la misma escala. Los montos van escritos junto a cada barra (no dependen del color).
+const PAIR_COLORS = { limit: '#4a7fd6', spent: '#006c49' }; // validados para daltonismo sobre blanco
+function renderBudgetPairs(rows) {
+  const card = document.getElementById('statPairsCard');
+  const box = document.getElementById('statPairsChart');
+  if (!card || !box) return;
+  if (rows === null) {
+    card.classList.remove('hidden');
+    box.innerHTML = `<p class="text-body-sm text-on-surface-variant">Los límites son mensuales: elige <b>Mes</b> o <b>Año</b> para compararlos.</p>`;
+    return;
+  }
+  card.classList.toggle('hidden', !rows.length);
+  if (!rows.length) { box.innerHTML = ''; return; }
+  const list = [...rows].sort((a, b) => b.limit - a.limit || b.spent - a.spent);
+  const max = Math.max(...list.map(x => Math.max(x.limit, x.spent)), 1);
+  const w = v => (v > 0 ? Math.max(1.5, v / max * 100) : 0).toFixed(1);
+  const bar = (v, color, label, extra = '') => `
+    <div class="flex items-center gap-2" title="${label}: ${state.formatMoney(v)}">
+      <div class="flex-1 min-w-0 h-2.5">${v > 0 ? `<div class="h-full rounded-r" style="width:${w(v)}%;background:${color}"></div>` : ''}</div>
+      <span class="w-[92px] shrink-0 text-right text-[11px] whitespace-nowrap ${extra || 'text-on-surface-variant'}">${moneyShort(v)}</span>
+    </div>`;
+  box.innerHTML = list.map(x => {
+    const over = x.spent > x.limit;
+    return `
+      <div class="flex flex-col gap-0.5" title="${escapeHtml(`${x.macro} · ${x.sub} · ${x.concepto}`)}">
+        <div class="flex items-baseline justify-between gap-2 text-[12px]">
+          <span class="truncate font-semibold text-on-surface">${escapeHtml(shortConcept(x.concepto))}</span>
+          ${over ? `<span class="shrink-0 inline-flex items-center gap-0.5 text-[11px] font-semibold text-error"><span class="material-symbols-outlined text-[14px]">warning</span>+${moneyShort(x.spent - x.limit)}</span>` : ''}
+        </div>
+        <div class="flex flex-col gap-[2px]">
+          ${bar(x.limit, PAIR_COLORS.limit, 'Presupuesto')}
+          ${bar(x.spent, PAIR_COLORS.spent, 'Gasto', over ? 'text-error font-semibold' : 'text-on-surface font-semibold')}
+        </div>
+      </div>`;
+  }).join('');
+}
+
 // Presupuesto vs. gasto de los conceptos con límite. Los límites son mensuales: en Año se
 // comparan con el límite × los meses del año que van (con los límites de hoy).
 function renderBudgetVsSpent(period, r) {
@@ -4052,6 +4090,7 @@ function renderBudgetVsSpent(period, r) {
     setText('statBudgetMonth', '');
     setSummary('Los límites son mensuales: elige <b>Mes</b> o <b>Año</b> para compararlos.');
     box.innerHTML = '';
+    renderBudgetPairs(null);
     return;
   }
   let months = 1;
@@ -4074,6 +4113,7 @@ function renderBudgetVsSpent(period, r) {
     const spent = spentBy[budgetKey(c.macro, c.sub, c.concepto)] || 0;
     return { ...c, limit, spent, level: budgetLevel(spent, limit) };
   });
+  renderBudgetPairs(rows);
 
   // Conceptos con gastos pero sin límite, con un límite sugerido: lo gastado en promedio
   // (en Mes, los 3 meses anteriores con datos; en Año, el promedio mensual del año)
