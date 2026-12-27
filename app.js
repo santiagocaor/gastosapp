@@ -1652,6 +1652,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initCategorySearch();
   initMovementsFilters();
   initConceptTrend();
+  initBudgetPairs();
   initCurrencyConverter();
   initTaxCalculator();
   switchView(state.data.activeTab || 'inicio', { scroll: false });
@@ -1848,6 +1849,12 @@ function initActions() {
         break;
       case 'store-rename': openStoreEdit(ui.storeRows?.[Number(d.i)]); break;
       case 'store-new': openStoreEdit({ nueva: true, nombre: '' }); break;
+      case 'pair-focus': {
+        const i = Number(d.i);
+        pairsFilter.focus = pairsFilter.focus === i ? null : i;
+        renderBudgetPairs(ui.pairsRows);
+        break;
+      }
       case 'stats-stores-all': ui.statStoresAll = !ui.statStoresAll; renderStatisticsView(); break;
       case 'stats-store': {
         const s = ui.statStoreRows?.[Number(d.i)];
@@ -4041,41 +4048,153 @@ function renderStoreStats(gastos, totalGastos, r) {
 }
 
 // Barras pareadas por concepto con límite: presupuesto (azul) y gasto (verde), una pegada a la otra,
-// en la misma escala. Los montos van escritos junto a cada barra (no dependen del color).
+// en columnas verticales con la misma escala. Filtros: macro-categoría, subcategoría y conceptos (varios).
 const PAIR_COLORS = { limit: '#4a7fd6', spent: '#006c49' }; // validados para daltonismo sobre blanco
+const pairsFilter = { macro: '', sub: '', picked: null, forKey: null, focus: null };
+const PAIRS_DEFAULT = 8; // al cambiar de filtro se marcan los 8 de mayor presupuesto
+
+// "CA$1.4k" para el eje
+function axisMoney(cop) {
+  const v = toDisplay(cop);
+  const sym = displayCurrency() === 'CAD' ? 'CA$' : '$';
+  if (v >= 1000) return sym + (v / 1000).toFixed(v >= 10000 || Number.isInteger(v / 1000) ? 0 : 1) + 'k';
+  return sym + Math.round(v);
+}
+
 function renderBudgetPairs(rows) {
   const card = document.getElementById('statPairsCard');
   const box = document.getElementById('statPairsChart');
+  const filters = document.getElementById('statPairsFilters');
   if (!card || !box) return;
+  ui.pairsRows = rows;
   if (rows === null) {
     card.classList.remove('hidden');
+    filters?.classList.add('hidden');
+    setText('statPairsDetail', '');
     box.innerHTML = `<p class="text-body-sm text-on-surface-variant">Los límites son mensuales: elige <b>Mes</b> o <b>Año</b> para compararlos.</p>`;
     return;
   }
   card.classList.toggle('hidden', !rows.length);
   if (!rows.length) { box.innerHTML = ''; return; }
-  const list = [...rows].sort((a, b) => b.limit - a.limit || b.spent - a.spent);
-  const max = Math.max(...list.map(x => Math.max(x.limit, x.spent)), 1);
-  const w = v => (v > 0 ? Math.max(1.5, v / max * 100) : 0).toFixed(1);
-  const bar = (v, color, label, extra = '') => `
-    <div class="flex items-center gap-2" title="${label}: ${state.formatMoney(v)}">
-      <div class="flex-1 min-w-0 h-2.5">${v > 0 ? `<div class="h-full rounded-r" style="width:${w(v)}%;background:${color}"></div>` : ''}</div>
-      <span class="w-[92px] shrink-0 text-right text-[11px] whitespace-nowrap ${extra || 'text-on-surface-variant'}">${moneyShort(v)}</span>
-    </div>`;
-  box.innerHTML = list.map(x => {
+  filters?.classList.remove('hidden');
+  const f = pairsFilter;
+  const byLimit = (a, b) => b.limit - a.limit || b.spent - a.spent;
+
+  // Macro-categorías y subcategorías que tienen conceptos con límite
+  const macros = [...new Set(rows.map(x => x.macro))];
+  if (f.macro && !macros.includes(f.macro)) { f.macro = ''; f.sub = ''; }
+  const subs = f.macro ? [...new Set(rows.filter(x => x.macro === f.macro).map(x => x.sub))] : [];
+  if (f.sub && !subs.includes(f.sub)) f.sub = '';
+  const mSel = document.getElementById('statPairsMacro');
+  const sSel = document.getElementById('statPairsSub');
+  if (mSel) mSel.innerHTML = `<option value="">Todas</option>` + macros.map(m => `<option value="${escapeHtml(m)}"${m === f.macro ? ' selected' : ''}>${escapeHtml(m)}</option>`).join('');
+  if (sSel) {
+    sSel.disabled = !f.macro;
+    sSel.innerHTML = `<option value="">${f.macro ? 'Todas' : 'Elige una macro-categoría'}</option>` + subs.map(x => `<option value="${escapeHtml(x)}"${x === f.sub ? ' selected' : ''}>${escapeHtml(x)}</option>`).join('');
+  }
+
+  // Conceptos del filtro (clave = budgetKey); al cambiar de filtro se marcan los de mayor presupuesto
+  const scope = rows.filter(x => (!f.macro || x.macro === f.macro) && (!f.sub || x.sub === f.sub)).sort(byLimit);
+  const keyOf = x => budgetKey(x.macro, x.sub, x.concepto);
+  const keys = scope.map(keyOf);
+  const forKey = f.macro + '|' + f.sub;
+  if (f.forKey !== forKey || !f.picked) {
+    f.picked = new Set(keys.slice(0, PAIRS_DEFAULT));
+    f.forKey = forKey;
+    f.focus = null;
+  }
+  f.picked = new Set([...f.picked].filter(k => keys.includes(k)));
+  const chips = document.getElementById('statPairsChips');
+  if (chips) {
+    const listKey = forKey + '|' + keys.join('|');
+    if (chips.dataset.key !== listKey) {
+      chips.dataset.key = listKey;
+      chips.innerHTML = scope.map(x => `
+        <label class="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-surface-container-low text-body-sm text-on-surface">
+          <input type="checkbox" data-pair="${escapeHtml(keyOf(x))}" class="shrink-0 w-4 h-4">
+          <span class="min-w-0 break-words">${escapeHtml(shortConcept(x.concepto))}${f.sub ? '' : ` <span class="text-[11px] text-on-surface-variant">· ${escapeHtml(x.sub)}</span>`}</span>
+        </label>`).join('');
+    }
+    chips.querySelectorAll('input[data-pair]').forEach(i => { i.checked = f.picked.has(i.dataset.pair); });
+  }
+  const n = f.picked.size;
+  const first = scope.find(x => f.picked.has(keyOf(x)));
+  setText('statPairsSummary', n === 0 ? 'Elige conceptos' : n === keys.length ? `Todos (${n})` : n === 1 ? shortConcept(first.concepto) : `${n} de ${keys.length} conceptos`);
+  setText('statPairsAll', n === keys.length ? 'Ninguno' : 'Todos');
+
+  const list = scope.filter(x => f.picked.has(keyOf(x)));
+  ui.pairsList = list;
+  if (!list.length) {
+    box.innerHTML = `<p class="text-body-sm text-on-surface-variant text-center py-6">Elige al menos un concepto.</p>`;
+    setText('statPairsDetail', '');
+    return;
+  }
+
+  // Escala común con 3 líneas guía redondeadas
+  const top = Math.max(...list.map(x => Math.max(x.limit, x.spent)), 1);
+  const rawStep = top / 3;
+  const mag = Math.pow(10, Math.floor(Math.log10(toDisplay(rawStep) || 1)));
+  const stepDisp = [1, 2, 2.5, 5, 10].map(m => m * mag).find(v => v >= toDisplay(rawStep)) || toDisplay(rawStep);
+  const step = fromDisplay(stepDisp);
+  const max = step * 3;
+  const H = 150;
+  const h = v => (v > 0 ? Math.max(2, v / max * H) : 0).toFixed(1);
+  const grid = [3, 2, 1, 0].map(i => `
+    <div class="absolute left-0 right-0 flex items-center gap-1" style="bottom:${(i * step / max * H).toFixed(1)}px">
+      <span class="w-11 shrink-0 pr-1 text-right text-[10px] leading-none whitespace-nowrap text-outline -translate-y-1/2">${i ? axisMoney(i * step) : ''}</span>
+      <span class="flex-1 border-t ${i ? 'border-slate-100' : 'border-slate-300'}"></span>
+    </div>`).join('');
+  const cols = list.map((x, i) => {
     const over = x.spent > x.limit;
+    const on = f.focus === i;
     return `
-      <div class="flex flex-col gap-0.5" title="${escapeHtml(`${x.macro} · ${x.sub} · ${x.concepto}`)}">
-        <div class="flex items-baseline justify-between gap-2 text-[12px]">
-          <span class="truncate font-semibold text-on-surface">${escapeHtml(shortConcept(x.concepto))}</span>
-          ${over ? `<span class="shrink-0 inline-flex items-center gap-0.5 text-[11px] font-semibold text-error"><span class="material-symbols-outlined text-[14px]">warning</span>+${moneyShort(x.spent - x.limit)}</span>` : ''}
-        </div>
-        <div class="flex flex-col gap-[2px]">
-          ${bar(x.limit, PAIR_COLORS.limit, 'Presupuesto')}
-          ${bar(x.spent, PAIR_COLORS.spent, 'Gasto', over ? 'text-error font-semibold' : 'text-on-surface font-semibold')}
-        </div>
-      </div>`;
+      <button type="button" data-action="pair-focus" data-i="${i}" aria-pressed="${on}"
+        aria-label="${escapeHtml(shortConcept(x.concepto))}: presupuesto ${moneyShort(x.limit)}, gasto ${moneyShort(x.spent)}"
+        class="relative flex flex-col items-center flex-1 min-w-[62px] max-w-[88px] rounded-lg ${on ? 'bg-surface-container-low' : ''}">
+        <span class="h-4 flex items-end">${over ? '<span class="material-symbols-outlined text-[14px] text-error leading-none">warning</span>' : ''}</span>
+        <span class="flex items-end gap-[2px]" style="height:${H}px">
+          <span class="w-3 rounded-t" style="height:${h(x.limit)}px;background:${PAIR_COLORS.limit}"></span>
+          <span class="w-3 rounded-t" style="height:${h(x.spent)}px;background:${PAIR_COLORS.spent}"></span>
+        </span>
+        <span class="mt-1 w-full px-0.5 text-[10px] leading-tight text-center text-on-surface-variant line-clamp-2 [overflow-wrap:normal] [hyphens:auto]" lang="es">${escapeHtml(shortConcept(x.concepto))}</span>
+      </button>`;
   }).join('');
+  box.innerHTML = `
+    <div class="relative">
+      <div class="absolute inset-x-0 pointer-events-none" style="top:16px;height:${H}px">${grid}</div>
+      <div class="relative flex items-start gap-1 pl-12 overflow-x-auto no-scrollbar pb-1">${cols}</div>
+    </div>`;
+
+  // Detalle: el concepto tocado o el total de lo elegido
+  const sel = f.focus !== null ? list[f.focus] : null;
+  const L = sel ? sel.limit : list.reduce((a, x) => a + x.limit, 0);
+  const G = sel ? sel.spent : list.reduce((a, x) => a + x.spent, 0);
+  const diff = G - L;
+  setText('statPairsDetail', '');
+  const det = document.getElementById('statPairsDetail');
+  if (det) det.innerHTML = `
+    <span class="font-semibold text-on-surface">${sel ? escapeHtml(shortConcept(sel.concepto)) : `Total de ${list.length} ${list.length === 1 ? 'concepto' : 'conceptos'}`}:</span>
+    presupuesto <b class="text-on-surface">${moneyShort(L)}</b> · gasto <b class="${diff > 0 ? 'text-error' : 'text-on-surface'}">${moneyShort(G)}</b>
+    ${L > 0 ? `(${Math.round(G / L * 100)}%)` : ''} · ${diff > 0 ? `<span class="text-error font-semibold">te pasaste ${moneyShort(diff)}</span>` : `quedan ${moneyShort(-diff)}`}
+    ${sel ? '' : '<span class="block text-[11px] text-outline">Toca una columna para ver su detalle.</span>'}`;
+}
+
+function initBudgetPairs() {
+  document.getElementById('statPairsMacro')?.addEventListener('change', e => { pairsFilter.macro = e.target.value; pairsFilter.sub = ''; renderBudgetPairs(ui.pairsRows); });
+  document.getElementById('statPairsSub')?.addEventListener('change', e => { pairsFilter.sub = e.target.value; renderBudgetPairs(ui.pairsRows); });
+  document.getElementById('statPairsChips')?.addEventListener('change', e => {
+    const box = e.target.closest('input[data-pair]');
+    if (!box) return;
+    box.checked ? pairsFilter.picked.add(box.dataset.pair) : pairsFilter.picked.delete(box.dataset.pair);
+    pairsFilter.focus = null;
+    renderBudgetPairs(ui.pairsRows);
+  });
+  document.getElementById('statPairsAll')?.addEventListener('click', () => {
+    const all = [...document.querySelectorAll('#statPairsChips [data-pair]')].map(b => b.dataset.pair);
+    pairsFilter.picked = all.every(k => pairsFilter.picked.has(k)) ? new Set() : new Set(all);
+    pairsFilter.focus = null;
+    renderBudgetPairs(ui.pairsRows);
+  });
 }
 
 // Presupuesto vs. gasto de los conceptos con límite. Los límites son mensuales: en Año se

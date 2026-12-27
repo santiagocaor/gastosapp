@@ -658,17 +658,40 @@
 
         <!-- Barras pareadas: presupuesto y gasto por concepto -->
         <div id="statPairsCard" class="hidden flex flex-col bg-surface-container-lowest rounded-xl p-space-md shadow-md gap-space-sm">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="material-symbols-outlined text-secondary text-[22px]">align_horizontal_left</span>
-              <h2 class="font-headline-sm text-on-surface truncate">Presupuesto y gasto por concepto</h2>
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-secondary text-[22px]">bar_chart</span>
+            <h2 class="font-headline-sm text-on-surface truncate">Presupuesto y gasto por concepto</h2>
+          </div>
+          <div id="statPairsFilters" class="grid grid-cols-2 gap-2">
+            <label class="flex flex-col gap-1 min-w-0">
+              <span class="text-[11px] text-on-surface-variant">Macro-categoría</span>
+              <select id="statPairsMacro" class="w-full rounded-lg border border-outline-variant bg-surface px-2 py-2 text-body-sm text-on-surface"></select>
+            </label>
+            <label class="flex flex-col gap-1 min-w-0">
+              <span class="text-[11px] text-on-surface-variant">Subcategoría</span>
+              <select id="statPairsSub" class="w-full rounded-lg border border-outline-variant bg-surface px-2 py-2 text-body-sm text-on-surface disabled:opacity-50"></select>
+            </label>
+            <div class="col-span-2">
+              <span class="text-[11px] text-on-surface-variant block mb-1">Conceptos</span>
+              <details class="group rounded-lg border border-outline-variant bg-surface">
+                <summary class="flex items-center justify-between gap-2 px-3 py-2 cursor-pointer list-none text-body-sm text-on-surface [&::-webkit-details-marker]:hidden">
+                  <span id="statPairsSummary" class="truncate"></span>
+                  <span class="material-symbols-outlined text-[18px] text-on-surface-variant transition-transform group-open:rotate-180">expand_more</span>
+                </summary>
+                <div class="border-t border-outline-variant">
+                  <button type="button" id="statPairsAll" class="w-full text-left px-3 py-2 text-[12px] font-semibold text-secondary hover:bg-surface-container-low">Todos</button>
+                  <div id="statPairsChips" class="max-h-56 overflow-y-auto"></div>
+                </div>
+              </details>
             </div>
           </div>
           <div class="flex items-center gap-4 text-[11px] text-on-surface-variant" aria-hidden="true">
             <span class="flex items-center gap-1.5"><span class="w-3 h-2.5 rounded-sm" style="background:#4a7fd6"></span>Presupuesto</span>
             <span class="flex items-center gap-1.5"><span class="w-3 h-2.5 rounded-sm" style="background:#006c49"></span>Gasto</span>
+            <span class="flex items-center gap-1"><span class="material-symbols-outlined text-[14px] text-error">warning</span>Excedido</span>
           </div>
-          <div id="statPairsChart" class="flex flex-col gap-space-sm" role="list" aria-label="Presupuesto y gasto por concepto"></div>
+          <div id="statPairsChart"></div>
+          <p id="statPairsDetail" class="text-[12px] text-on-surface-variant"></p>
         </div>
 
         <!-- Donut por categorías -->
