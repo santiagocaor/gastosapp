@@ -53,6 +53,7 @@ Diseño concebido con **Google Stitch** (`stitch.withgoogle.com`) y desarrollado
 - 📈 **Estadísticas**
   - Periodos: semana, mes, año y todo el historial. Las flechas ‹ › mueven el periodo elegido (semana anterior, mes anterior, año anterior).
   - Gasto total con la comparación contra el periodo anterior (por ejemplo «↓ 9% vs. noviembre»), ingresos, ahorro neto y promedio por día.
+  - **Presupuesto y gasto por concepto**: gráfica de barras pareadas para los conceptos con límite: una barra azul (presupuesto) y otra verde (gasto) pegadas, en la misma escala y con el monto escrito al lado. Los excedidos muestran ⚠ y cuánto se pasaron. Solo en Mes o Año (en Año, el límite × los meses que van).
   - **Dónde compramos**: las tiendas del periodo ordenadas por gasto, con barra, número de compras, ticket promedio, su parte del total con tienda y el cambio vs. el periodo anterior (↑/↓ %, o «nueva»). Arriba, cuánto se gastó en tiendas y qué porcentaje de los gastos tiene tienda. Muestra 6 (con «Ver las N tiendas»); tocar una abre sus compras en Movimientos (en Mes, las de ese mes).
   - **En qué se va el dinero**: donut por macro-categoría; al tocar una se ve el reparto por subcategoría, y al tocar una subcategoría, por concepto. La flecha vuelve un nivel atrás.
   - Orden: resumen del periodo, **Presupuesto vs. gasto**, donut, barras por mes y Evolución. Si gastas más que en el periodo anterior, la comparación sale en ámbar (el rojo queda para «excedido»).
