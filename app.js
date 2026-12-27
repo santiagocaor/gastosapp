@@ -4138,6 +4138,14 @@ function renderBudgetPairs(rows) {
   const step = fromDisplay(stepDisp);
   const max = step * 3;
   const H = 150;
+  const LBL = 38; // espacio arriba de las barras para los valores
+  // Valor sobre cada barra, en vertical para que quepa en su ancho ("1,400")
+  const num = v => Math.round(toDisplay(v)).toLocaleString('en-US');
+  const barWithValue = (v, color, cls = 'text-on-surface-variant') => `
+    <span class="flex flex-col items-center justify-end w-3">
+      <span class="text-[10px] leading-none whitespace-nowrap mb-0.5 ${cls}" style="writing-mode:vertical-rl;transform:rotate(180deg)">${num(v)}</span>
+      <span class="w-3 rounded-t" style="height:${h(v)}px;background:${color}"></span>
+    </span>`;
   const h = v => (v > 0 ? Math.max(2, v / max * H) : 0).toFixed(1);
   const grid = [3, 2, 1, 0].map(i => `
     <div class="absolute left-0 right-0 flex items-center gap-1" style="bottom:${(i * step / max * H).toFixed(1)}px">
@@ -4152,31 +4160,31 @@ function renderBudgetPairs(rows) {
         aria-label="${escapeHtml(shortConcept(x.concepto))}: presupuesto ${moneyShort(x.limit)}, gasto ${moneyShort(x.spent)}"
         class="relative flex flex-col items-center flex-1 min-w-[62px] max-w-[88px] rounded-lg ${on ? 'bg-surface-container-low' : ''}">
         <span class="h-4 flex items-end">${over ? '<span class="material-symbols-outlined text-[14px] text-error leading-none">warning</span>' : ''}</span>
-        <span class="flex items-end gap-[2px]" style="height:${H}px">
-          <span class="w-3 rounded-t" style="height:${h(x.limit)}px;background:${PAIR_COLORS.limit}"></span>
-          <span class="w-3 rounded-t" style="height:${h(x.spent)}px;background:${PAIR_COLORS.spent}"></span>
+        <span class="flex items-end gap-[2px]" style="height:${H + LBL}px">
+          ${barWithValue(x.limit, PAIR_COLORS.limit)}
+          ${barWithValue(x.spent, PAIR_COLORS.spent, over ? 'text-error font-bold' : 'text-on-surface font-semibold')}
         </span>
         <span class="mt-1 w-full px-0.5 text-[10px] leading-tight text-center text-on-surface-variant line-clamp-2 [overflow-wrap:normal] [hyphens:auto]" lang="es">${escapeHtml(shortConcept(x.concepto))}</span>
       </button>`;
   }).join('');
   box.innerHTML = `
     <div class="relative">
-      <div class="absolute inset-x-0 pointer-events-none" style="top:16px;height:${H}px">${grid}</div>
+      <div class="absolute inset-x-0 pointer-events-none" style="top:${16 + LBL}px;height:${H}px">${grid}</div>
       <div class="relative flex items-start gap-1 pl-12 overflow-x-auto no-scrollbar pb-1">${cols}</div>
     </div>`;
 
-  // Detalle: el concepto tocado o el total de lo elegido
+  // Detalle solo al tocar una columna
   const sel = f.focus !== null ? list[f.focus] : null;
-  const L = sel ? sel.limit : list.reduce((a, x) => a + x.limit, 0);
-  const G = sel ? sel.spent : list.reduce((a, x) => a + x.spent, 0);
-  const diff = G - L;
-  setText('statPairsDetail', '');
   const det = document.getElementById('statPairsDetail');
-  if (det) det.innerHTML = `
-    <span class="font-semibold text-on-surface">${sel ? escapeHtml(shortConcept(sel.concepto)) : `Total de ${list.length} ${list.length === 1 ? 'concepto' : 'conceptos'}`}:</span>
-    presupuesto <b class="text-on-surface">${moneyShort(L)}</b> · gasto <b class="${diff > 0 ? 'text-error' : 'text-on-surface'}">${moneyShort(G)}</b>
-    ${L > 0 ? `(${Math.round(G / L * 100)}%)` : ''} · ${diff > 0 ? `<span class="text-error font-semibold">te pasaste ${moneyShort(diff)}</span>` : `quedan ${moneyShort(-diff)}`}
-    ${sel ? '' : '<span class="block text-[11px] text-outline">Toca una columna para ver su detalle.</span>'}`;
+  if (det) {
+    det.classList.toggle('hidden', !sel);
+    if (sel) {
+      const diff = sel.spent - sel.limit;
+      det.innerHTML = `<span class="font-semibold text-on-surface">${escapeHtml(shortConcept(sel.concepto))}:</span>
+        presupuesto <b class="text-on-surface">${moneyShort(sel.limit)}</b> · gasto <b class="${diff > 0 ? 'text-error' : 'text-on-surface'}">${moneyShort(sel.spent)}</b>
+        ${sel.limit > 0 ? `(${Math.round(sel.spent / sel.limit * 100)}%)` : ''} · ${diff > 0 ? `<span class="text-error font-semibold">te pasaste ${moneyShort(diff)}</span>` : `quedan ${moneyShort(-diff)}`}`;
+    }
+  }
 }
 
 function initBudgetPairs() {
